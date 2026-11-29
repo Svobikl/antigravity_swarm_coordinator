@@ -3,7 +3,7 @@
 
 Installs:
   1. Global entry point prompt (~/.gemini/GEMINI.md and ~/.agents/AGENTS.md)
-  2. All 201 curated Multi-Domain Golden Catalog skills (~/.gemini/config/skills,
+  2. All 202 curated Multi-Domain Golden Catalog skills (~/.gemini/config/skills,
      ~/.gemini/antigravity-ide/skills, and ~/.agents/skills)
   3. Antigravity Swarm (ASW) plugin and Claude Opus 5.5 subagent TOMLs
      (~/.gemini/config/plugins/antigravity-swarm)
@@ -641,6 +641,7 @@ def run_install(
         "decision_router_device": None,
         "decision_model_enabled": not disable_decision_model,
         "token_economizer_installed": False,
+        "omniroute_guard_installed": False,
         "laya_sdk_installed": False,
     }
 
@@ -660,7 +661,7 @@ def run_install(
             shutil.copy2(src_prompt, agents_home_dir / "AGENTS.md")
             summary["prompt_installed"] = True
 
-    # 2. Global Skills Catalog (201 curated skills)
+    # 2. Global Skills Catalog (202 curated skills)
     if not skip_skills:
         skills_src = repo_root / "core_framework" / "skills"
         using_core_framework = skills_src.is_dir()
@@ -938,6 +939,17 @@ def run_install(
     elif te_dest.is_file():
         summary["token_economizer_installed"] = True
 
+    og_dest = gemini_dir / "scripts" / "omniroute_guard.py"
+    og_src = repo_root / ".antigravity" / "scripts" / "omniroute_guard.py"
+    if not og_src.is_file():
+        og_src = repo_root / "core_framework" / "scripts" / "omniroute_guard.py"
+    if og_src.is_file():
+        (gemini_dir / "scripts").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(og_src, og_dest)
+        summary["omniroute_guard_installed"] = True
+    elif og_dest.is_file():
+        summary["omniroute_guard_installed"] = True
+
     try:
         dr_spec = importlib.util.spec_from_file_location(
             "decision_router_inst", dr_src if dr_src.is_file() else dr_dest
@@ -963,7 +975,7 @@ def main() -> int:
     parser.add_argument("--home-dir", type=Path, default=None, help="Override home directory (for isolated testing)")
     parser.add_argument("--vault-dir", type=Path, default=None, help="Override Obsidian Knowledge Vault directory")
     parser.add_argument("--skip-prompt", action="store_true", help="Skip installing ~/.gemini/GEMINI.md and ~/.agents/AGENTS.md")
-    parser.add_argument("--skip-skills", action="store_true", help="Skip installing the 201 curated skills")
+    parser.add_argument("--skip-skills", action="store_true", help="Skip installing the 202 curated skills")
     parser.add_argument("--skip-plugin", action="store_true", help="Skip installing the antigravity-swarm plugin")
     parser.add_argument("--skip-vault", action="store_true", help="Skip initializing the local Obsidian Knowledge Vault")
     parser.add_argument("--clean-skills", action="store_true", help="Remove uncurated/duplicate skills from global skill folders")

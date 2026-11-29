@@ -975,5 +975,315 @@ class TestHarnessHealthScorecard(unittest.TestCase):
             self.assertEqual(sc["completion_rate"], 0.0)
 
 
+class TestPonytailReuseMapAndMetrics(unittest.TestCase):
+    def test_m1_build_codebase_reuse_map_multilang_priority_budget_and_non_git_walk(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "polyglot_repo"
+            (repo / "core").mkdir(parents=True)
+            (repo / "services").mkdir(parents=True)
+            (repo / "lib").mkdir(parents=True)
+            (repo / "hooks").mkdir(parents=True)
+            (repo / "misc").mkdir(parents=True)
+            for ignored in (
+                "tests",
+                "node_modules/pkg",
+                "venv",
+                ".venv",
+                "__pycache__",
+                "dist",
+                "build",
+                ".antigravity/scripts",
+                ".asw",
+            ):
+                (repo / ignored).mkdir(parents=True, exist_ok=True)
+
+            (repo / "core" / "shared_utils.py").write_text(
+                "def public_py_fn():\n    return 1\n\n"
+                "async def async_py_fn():\n    return 2\n\n"
+                "class PublicPyClass:\n    def method_ignored(self):\n        pass\n\n"
+                "def _private_py():\n    return 0\n",
+                encoding="utf-8",
+            )
+            (repo / "services" / "auth.ts").write_text(
+                "export function verifyToken() { return true; }\n"
+                "export class AuthGuard {}\n"
+                "export const MAX_RETRIES = 3;\n"
+                "export let sessionMode = 'strict';\n"
+                "export interface AuthClaim { sub: string; }\n"
+                "export type Role = 'admin' | 'user';\n"
+                "export enum Scope { Read, Write }\n"
+                "export { aliasHelper as exportedAlias };\n"
+                "function _internalTs() {}\n"
+                "export function _hiddenExport() {}\n",
+                encoding="utf-8",
+            )
+            (repo / "lib" / "router.go").write_text(
+                "package lib\n"
+                "func RouteRequest() {}\n"
+                "type RouterConfig struct{}\n"
+                "func _privateGo() {}\n",
+                encoding="utf-8",
+            )
+            (repo / "hooks" / "store.rs").write_text(
+                "pub fn store_item() {}\n"
+                "pub struct StoreCache {}\n"
+                "pub enum StoreMode { Fast }\n"
+                "pub trait Storable {}\n"
+                "fn private_rust() {}\n"
+                "pub fn _hidden_rust() {}\n",
+                encoding="utf-8",
+            )
+            (repo / "misc" / "extra.py").write_text("def z_low_priority():\n    return 9\n", encoding="utf-8")
+
+            # Ignored directories must be excluded
+            (repo / "tests" / "test_secret.py").write_text("def test_ignored():\n    pass\n", encoding="utf-8")
+            (repo / "node_modules" / "pkg" / "index.js").write_text("export function nm_ignored() {}\n", encoding="utf-8")
+            (repo / "venv" / "lib.py").write_text("def venv_ignored():\n    pass\n", encoding="utf-8")
+            (repo / ".venv" / "lib.py").write_text("def dotvenv_ignored():\n    pass\n", encoding="utf-8")
+            (repo / "__pycache__" / "mod.py").write_text("def pycache_ignored():\n    pass\n", encoding="utf-8")
+            (repo / "dist" / "bundle.js").write_text("export function dist_ignored() {}\n", encoding="utf-8")
+            (repo / "build" / "out.py").write_text("def build_ignored():\n    pass\n", encoding="utf-8")
+            (repo / ".antigravity" / "scripts" / "ag.py").write_text("def ag_ignored():\n    pass\n", encoding="utf-8")
+            (repo / ".asw" / "helper.py").write_text("def asw_ignored():\n    pass\n", encoding="utf-8")
+
+            reuse_map = te.build_codebase_reuse_map(repo, char_budget=1800)
+            self.assertTrue(reuse_map)
+            self.assertLessEqual(len(reuse_map), 1800)
+
+            for expected_sym in (
+                "public_py_fn",
+                "async_py_fn",
+                "PublicPyClass",
+                "verifyToken",
+                "AuthGuard",
+                "MAX_RETRIES",
+                "sessionMode",
+                "AuthClaim",
+                "Role",
+                "Scope",
+                "exportedAlias",
+                "RouteRequest",
+                "RouterConfig",
+                "store_item",
+                "StoreCache",
+                "StoreMode",
+                "Storable",
+                "z_low_priority",
+            ):
+                self.assertIn(expected_sym, reuse_map)
+
+            for excluded_sym in (
+                "_private_py",
+                "_internalTs",
+                "_hiddenExport",
+                "_privateGo",
+                "private_rust",
+                "_hidden_rust",
+                "test_ignored",
+                "nm_ignored",
+                "venv_ignored",
+                "dotvenv_ignored",
+                "pycache_ignored",
+                "dist_ignored",
+                "build_ignored",
+                "ag_ignored",
+                "asw_ignored",
+            ):
+                self.assertNotIn(excluded_sym, reuse_map)
+
+            # Shared directories must be prioritized before misc/extra.py
+            self.assertLess(reuse_map.index("core/shared_utils.py"), reuse_map.index("misc/extra.py"))
+            self.assertLess(reuse_map.index("services/auth.ts"), reuse_map.index("misc/extra.py"))
+
+            # Strict char_budget enforcement
+            tight_map = te.build_codebase_reuse_map(repo, char_budget=140)
+            self.assertLessEqual(len(tight_map), 140)
+            self.assertGreater(len(tight_map), 0)
+
+    def test_m1_session_start_reuse_map_toggle_and_git_repo(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "git_repo"
+            (repo / "core").mkdir(parents=True)
+            (repo / "core" / "calc.py").write_text("def compute_score(x):\n    return x * 2\n", encoding="utf-8")
+            state_root = Path(td) / "state"
+
+            subprocess.run(["git", "init"], cwd=str(repo), capture_output=True, check=True, timeout=10)
+            subprocess.run(["git", "add", "core/calc.py"], cwd=str(repo), capture_output=True, check=True, timeout=10)
+
+            res_on = te.session_start(repo=repo, state_root=state_root)
+            self.assertTrue(res_on["enabled"])
+            self.assertTrue(res_on["reuse_map_enabled"])
+            self.assertIn("compute_score", res_on["systemMessage"])
+            self.assertIn("compute_score", res_on["reuse_map"])
+            self.assertLessEqual(len(res_on["reuse_map"]), 1800)
+
+            with mock.patch.dict(os.environ, {"ASW_REUSE_MAP_ENABLED": "0"}):
+                res_env_off = te.session_start(repo=repo, state_root=state_root)
+                self.assertFalse(res_env_off["reuse_map_enabled"])
+                self.assertEqual(res_env_off["reuse_map"], "")
+                self.assertNotIn("compute_score", res_env_off["systemMessage"])
+
+            ag_dir = repo / ".antigravity"
+            ag_dir.mkdir(parents=True, exist_ok=True)
+            (ag_dir / "decision_config.json").write_text(
+                json.dumps({"enabled": True, "reuse_map_enabled": False}),
+                encoding="utf-8",
+            )
+            env_clean = dict(os.environ)
+            env_clean.pop("ASW_REUSE_MAP_ENABLED", None)
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(AG_SCRIPTS / "token_economizer.py"),
+                    "--session-start",
+                    "--repo",
+                    str(repo),
+                    "--state-root",
+                    str(state_root),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                env=env_clean,
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            cli_out = json.loads(proc.stdout)
+            self.assertFalse(cli_out["reuse_map_enabled"])
+            self.assertEqual(cli_out["reuse_map"], "")
+            self.assertNotIn("compute_score", cli_out["systemMessage"])
+
+    def test_m2_compute_reuse_metrics_and_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "metrics_repo"
+            (repo / "core").mkdir(parents=True)
+            (repo / "core" / "helpers.py").write_text(
+                "def format_invoice(x):\n    return str(x)\n\n"
+                "def validate_tax(r):\n    return r > 0\n\n"
+                "def main():\n    pass\n\n"
+                "def run():\n    pass\n",
+                encoding="utf-8",
+            )
+
+            diff_text = (
+                "--- a/core/billing.py\n"
+                "+++ b/core/billing.py\n"
+                "@@ -1,0 +1,6 @@\n"
+                "+from core.helpers import format_invoice, validate_tax, main, run\n"
+                "+def build_receipt(amount):\n"
+                "+    if validate_tax(amount):\n"
+                "+        return format_invoice(amount)\n"
+                "+    main()\n"
+                "+    return build_receipt(0)\n"
+            )
+            metrics = te.compute_reuse_metrics(repo, diff_text)
+            self.assertEqual(metrics["reused_symbols"], ["format_invoice", "validate_tax"])
+            self.assertEqual(metrics["new_definitions"], ["build_receipt"])
+            self.assertEqual(metrics["reuse_count"], 2)
+            self.assertEqual(metrics["new_count"], 1)
+            self.assertAlmostEqual(metrics["reuse_ratio"], round(2 / 3, 4), places=4)
+
+            # Empty diff -> zero-division safe
+            empty_metrics = te.compute_reuse_metrics(repo, "")
+            self.assertEqual(empty_metrics["reuse_count"], 0)
+            self.assertEqual(empty_metrics["new_count"], 0)
+            self.assertEqual(empty_metrics["reuse_ratio"], 0.0)
+
+            diff_file = Path(td) / "change.diff"
+            diff_file.write_text(diff_text, encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(AG_SCRIPTS / "token_economizer.py"),
+                    "--reuse-metrics",
+                    str(diff_file),
+                    "--repo",
+                    str(repo),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout), metrics)
+
+            proc_stdin = subprocess.run(
+                [
+                    sys.executable,
+                    str(AG_SCRIPTS / "token_economizer.py"),
+                    "--reuse-metrics",
+                    "-",
+                    "--repo",
+                    str(repo),
+                    "--json",
+                ],
+                input=diff_text,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(proc_stdin.returncode, 0, proc_stdin.stderr)
+            self.assertEqual(json.loads(proc_stdin.stdout), metrics)
+
+    def test_m2_scan_shortcuts_and_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "shortcut_repo"
+            (repo / "src").mkdir(parents=True)
+            m_py_ok = "# " + "shortcut: cap 500 items, upgrade when >500"
+            m_py_bad = "# " + "shortcut: hardcoded retry 3"
+            m_js_ok = "// " + "ponytail: max 10 workers, split pool at >10"
+            m_c_bad = "/* " + "ponytail: temporary in-memory map */"
+            (repo / "src" / "worker.py").write_text(
+                f"{m_py_ok}\nx = 1\n{m_py_bad}\ny = 2\n",
+                encoding="utf-8",
+            )
+            (repo / "src" / "pool.ts").write_text(
+                f"{m_js_ok}\nexport const N = 10;\n{m_c_bad}\n",
+                encoding="utf-8",
+            )
+
+            scan = te.scan_shortcuts(repo)
+            self.assertTrue(scan["enabled"])
+            self.assertEqual(scan["total"], 4)
+            self.assertEqual(scan["no_trigger_count"], 2)
+            by_ceiling = {item["ceiling"]: item for item in scan["shortcuts"]}
+            self.assertFalse(by_ceiling["cap 500 items"]["no_trigger"])
+            self.assertEqual(by_ceiling["cap 500 items"]["upgrade_trigger"], "upgrade when >500")
+            self.assertTrue(by_ceiling["hardcoded retry 3"]["no_trigger"])
+            self.assertEqual(by_ceiling["hardcoded retry 3"]["status"], "no-trigger")
+            self.assertFalse(by_ceiling["max 10 workers"]["no_trigger"])
+            self.assertTrue(by_ceiling["temporary in-memory map"]["no_trigger"])
+
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(AG_SCRIPTS / "token_economizer.py"),
+                    "--scan-shortcuts",
+                    "--repo",
+                    str(repo),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout), scan)
+
+    def test_m2_benchmark_includes_reuse_map_ab_proof(self):
+        report = te.run_benchmark()
+        self.assertIn("reuse_map_search_savings", report)
+        rs = report["reuse_map_search_savings"]
+        self.assertTrue(rs["reuse_map_enabled"])
+        self.assertGreater(rs["reuse_map_chars"], 0)
+        self.assertGreater(rs["search_turns_saved"], 0)
+        self.assertGreater(rs["search_turns_reduction_pct"], 0.0)
+        self.assertGreater(rs["effective_token_reduction_pct"], 0.0)
+        self.assertFalse(rs["disabled_arm"]["reuse_map_enabled"])
+        self.assertGreater(rs["disabled_arm"]["search_turns"], rs["reuse_map_search_turns"])
+        self.assertGreater(rs["disabled_arm"]["effective_tokens"], rs["reuse_map_effective_tokens"])
+
+
 if __name__ == "__main__":
     unittest.main()

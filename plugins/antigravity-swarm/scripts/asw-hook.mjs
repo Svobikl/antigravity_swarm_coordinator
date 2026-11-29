@@ -349,6 +349,7 @@ Execute an ASW plan until 100% of top-level checkboxes (\`- [x]\`) complete.
 - Select the named plan, or the single active plan under \`.asw/plans\`.
 - Re-read the plan before each step; execute the first unchecked \`- [ ]\` task.
 - Obey \`User Intent & Anti-Shortcut Contract\` and Zero Heuristic Substitution: never substitute heuristics, catch-alls, or synthetic data.
+- Reuse Ladder (6 rungs): 1 reuse, 2 compose, 3 extend, 4 extract, 5 temporary \`# shortcut: <cap>, <trigger>\`, 6 rewrite.
 - Default \`git\`, \`pytest\`, and inspection commands to \`rtk\` (rtk-token-killer), skipping \`rtk tree\` on Windows.
 - Leaf subagents (asw-implementer, asw-explorer, asw-reviewer) emit external receipts <= 250 tokens; internal \`<thought>\` stays unconstrained.
 - Dispatch Gemini 4 Hydrogen (High) (Model="flash") for coding/TDD, Gemini 4 Neon (High) (Model="pro") for debugging/QA, Claude Opus 5.5 for opposition review.
@@ -369,6 +370,7 @@ const LOOP_DIRECTIVE = `ASW LOOP MODE ENABLED! (Plan: Gemini 4 Carbon High | Rev
 Ship the outcome end-to-end through Antigravity CLI surfaces.
 - Draft \`User Intent & Anti-Shortcut Contract\` and initial plan on Gemini 4 Carbon (High) (Model="pro").
 - Enforce Zero Heuristic Substitution & Golden Reference End-to-End Decision Parity: never substitute heuristic logits, catch-alls, or gate bypasses.
+- Reuse Ladder (6 rungs): 1 reuse, 2 compose, 3 extend, 4 extract, 5 temporary \`# shortcut: <cap>, <trigger>\`, 6 rewrite.
 - Verify reference-vs-target pipeline parity across normal execution, boundary vetoes, and termination lifecycles.
 - Enforce Mandatory Rendered DOM & Shadow-Root Zero-Error-Card Gate: reject error overlays or broken custom-element renders.
 - Enforce Hardware Fidelity (halt in BLOCKED_ON_HARDWARE_AUTH if unauthorized/offline), Feature-Flag Negative Isolation, and 3-Strike Circuit Breaker (no binary third-party patching).
@@ -380,6 +382,7 @@ Ship the outcome end-to-end through Antigravity CLI surfaces.
 - Verify Layer 3 real surface via CLI, tmux, HTTP, browser, or GUI; capture artifacts, cleanup, and Traceability Matrix.
 - Run \`python .antigravity/scripts/invoke_opus_reviewer.py --mode diff-review --files "<changed_files>" --plan ".asw/plans/<slug>.md"\`; avoid PowerShell \`>\`/\`>>\` or unconfirmed \`Remove-Item\`.
 - If Claude Opus 5.5 credits exhaust, \`invoke_opus_reviewer.py\` + Gemini 4 Neon (High) serve as fallback gate.
+- On quota exhaustion, run omniroute_guard.py for consent on loopback 127.0.0.1:20128/v1; never auto-switch or enable mitm.
 - MANDATORY SUBAGENT & MODEL-TIER ESCALATION GATE: never run planning, coding, and review inline in one Gemini 4 Hydrogen thread; call \`invoke_subagent\`:
   1. Call \`invoke_subagent(TypeName="asw-planner", Role="ASW Architect & Planner", Model="pro", ...)\` for \`.asw/plans/<slug>.md\` on Pro.
   2. Call \`invoke_subagent(TypeName="asw-implementer", Role="ASW Leaf Implementer", Model="flash", ...)\` for context-free RED-to-GREEN coding from \`{plan_file}\` and \`## Code Map\`.
@@ -396,7 +399,8 @@ Apply 5 lenses since \`baseline_revision\`:
 5. opus-cross-family: check Zero Heuristic Substitution, open \`- [ ]\`, and 4 attack vectors.
 - Log findings in ## Review Triage Log.
 - Route to [intent_gap], [bad_plan] (keep notes, revert \`baseline_revision\`, log \`## Plan Change Log\`), [patch], or [defer].
-- Never alter <frozen-after-approval> or rewrite I/O & Edge-Case Matrix expectations.`;
+- Never alter <frozen-after-approval> or rewrite I/O & Edge-Case Matrix expectations.
+- On Opus quota exhaustion, offer neon_carbon (default), redacted omniroute:<model>, or decline_pause.`;
 
 const CONSULTATION_DIRECTIVE = `ASW CONSULTATION / MODE 1 ENABLED! (Gemini 4 Carbon High | Read-Only)
 

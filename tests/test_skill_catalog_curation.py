@@ -48,12 +48,12 @@ class TestSkillCatalogCuration(unittest.TestCase):
         self.ag_dir = self.home / ".agents" / "skills"
 
     def test_catalog_size_under_antigravity_budget(self):
-        """Global skill catalog must contain exactly 201 curated skills (strictly <= 215 budget)."""
+        """Global skill catalog must contain exactly 202 curated skills (strictly <= 215 budget)."""
         cfg_skills = {d.name for d in self.cfg_dir.iterdir() if d.is_dir()}
         self.assertEqual(
             len(cfg_skills),
-            201,
-            f"Expected exactly 201 curated skills in .gemini/config/skills, found {len(cfg_skills)}",
+            202,
+            f"Expected exactly 202 curated skills in .gemini/config/skills, found {len(cfg_skills)}",
         )
         ide_skills = {d.name for d in self.ide_dir.iterdir() if d.is_dir()}
         ag_skills = {d.name for d in self.ag_dir.iterdir() if d.is_dir()}

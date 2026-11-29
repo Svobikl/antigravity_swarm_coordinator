@@ -30,15 +30,25 @@ from __future__ import annotations
 import argparse
 import datetime
 import hashlib
+import ipaddress
 import json
 import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import tempfile
+import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
+from typing import Callable
+
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 IGNORE_DIRS = frozenset({
     ".git",
@@ -1940,6 +1950,252 @@ def recall_context(
     return result
 
 
+_BLOCKED_DOC_HOSTNAMES = frozenset({
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+    "metadata.google.internal",
+    "metadata",
+    "instance-data",
+})
+
+
+def _is_blocked_ssrf_ip(ip_str: str) -> bool:
+    """Return True if IP address is loopback, private, link-local, metadata, unspecified, or non-global."""
+    raw = (ip_str or "").strip()
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1]
+    raw = raw.split("%", 1)[0]
+    try:
+        ip_obj = ipaddress.ip_address(raw)
+    except ValueError:
+        return True
+
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        if _is_blocked_ssrf_ip(str(ip_obj.ipv4_mapped)):
+            return True
+
+    if (
+        ip_obj.is_loopback
+        or ip_obj.is_private
+        or ip_obj.is_link_local
+        or ip_obj.is_unspecified
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or not ip_obj.is_global
+    ):
+        return True
+    return False
+
+
+def validate_doc_cache_url(
+    url: str,
+    dns_resolver: Callable[[str], list[str]] | None = None,
+) -> str:
+    """Validate an HTTPS documentation URL against SSRF rules (scheme, literal IP, and DNS resolution)."""
+    raw = (url or "").strip()
+    if not raw:
+        raise ValueError("SSRF Guard: empty documentation URL.")
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"SSRF Guard: only https:// URLs are allowed (got {parsed.scheme!r}).")
+    if parsed.username or parsed.password:
+        raise ValueError("SSRF Guard: embedded credentials in URL are prohibited.")
+
+    host = (parsed.hostname or "").strip().rstrip(".").lower()
+    if not host:
+        raise ValueError("SSRF Guard: URL must include a valid hostname.")
+    if host in _BLOCKED_DOC_HOSTNAMES or host.endswith(".localhost") or host.endswith(".local"):
+        raise ValueError(f"SSRF Guard: blocked internal hostname {host!r}.")
+
+    # Literal IP check
+    try:
+        ipaddress.ip_address(host.split("%", 1)[0])
+        is_literal_ip = True
+    except ValueError:
+        is_literal_ip = False
+
+    if is_literal_ip:
+        if _is_blocked_ssrf_ip(host):
+            raise ValueError(f"SSRF Guard: blocked literal IP address {host!r}.")
+        return raw
+
+    # DNS resolution check (fail closed)
+    if dns_resolver is not None:
+        resolved_ips = list(dns_resolver(host) or [])
+    else:
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+            resolved_ips = [str(info[4][0]) for info in infos if info and len(info) >= 5 and info[4]]
+        except OSError as exc:
+            raise ValueError(f"SSRF Guard: DNS resolution failed for {host!r}: {exc}") from exc
+
+    if not resolved_ips:
+        raise ValueError(f"SSRF Guard: DNS resolution returned no addresses for {host!r}.")
+
+    for ip_str in resolved_ips:
+        if _is_blocked_ssrf_ip(ip_str):
+            raise ValueError(f"SSRF Guard: hostname {host!r} resolved to blocked IP {ip_str!r}.")
+
+    return raw
+
+
+def _atomic_write_json(target_path: Path, payload: dict) -> None:
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target_path.stem}_",
+        suffix=f".tmp.{threading.get_ident()}",
+        dir=str(target_path.parent),
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(payload, indent=2) + "\n")
+        os.replace(tmp_name, target_path)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
+def fetch_doc_cached(
+    url: str,
+    cache_dir: Path | str | None = None,
+    workdir: Path | str | None = None,
+    timeout: float = 15.0,
+    dns_resolver: Callable[[str], list[str]] | None = None,
+    http_fetcher: Callable[[str, dict[str, str], float], tuple[int, dict[str, str], bytes]] | None = None,
+) -> dict[str, object]:
+    """Fetch HTTPS documentation with SSRF guard and conditional ETag/Last-Modified caching."""
+    validated_url = validate_doc_cache_url(url, dns_resolver=dns_resolver)
+    base_dir = Path(workdir).expanduser().resolve() if workdir else Path.cwd().resolve()
+    eff_cache_dir = (
+        Path(cache_dir).expanduser().resolve()
+        if cache_dir is not None
+        else (base_dir / ".asw" / "cache" / "sdd_doc_cache")
+    )
+    url_hash = hashlib.sha256(validated_url.encode("utf-8")).hexdigest()
+    cache_path = eff_cache_dir / f"{url_hash}.json"
+
+    cached_entry: dict | None = None
+    if cache_path.is_file():
+        try:
+            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and loaded.get("url") == validated_url:
+                cached_entry = loaded
+        except Exception:
+            cached_entry = None
+
+    req_headers: dict[str, str] = {"User-Agent": "Antigravity-SDD-DocCache/1.0"}
+    if cached_entry is not None:
+        if cached_entry.get("etag"):
+            req_headers["If-None-Match"] = str(cached_entry["etag"])
+        if cached_entry.get("last_modified"):
+            req_headers["If-Modified-Since"] = str(cached_entry["last_modified"])
+
+    status_code = 200
+    raw_headers: dict[str, str] = {}
+    body_bytes = b""
+
+    if http_fetcher is not None:
+        status_code, raw_headers, body_bytes = http_fetcher(validated_url, req_headers, timeout)
+    else:
+        class _SsrfSafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, r, fp, code, msg, headers, newurl):
+                resolved_target = urllib.parse.urljoin(r.full_url, str(newurl))
+                validate_doc_cache_url(resolved_target, dns_resolver=dns_resolver)
+                return super().redirect_request(r, fp, code, msg, headers, resolved_target)
+
+        req = urllib.request.Request(validated_url, headers=req_headers, method="GET")
+        try:
+            if urllib.request.urlopen is _STDLIB_URLOPEN:
+                opener = urllib.request.build_opener(_SsrfSafeRedirectHandler())
+                resp_ctx = opener.open(req, timeout=timeout)
+            else:
+                resp_ctx = urllib.request.urlopen(req, timeout=timeout)
+            with resp_ctx as resp:
+                final_url = resp.geturl() if hasattr(resp, "geturl") else validated_url
+                if isinstance(final_url, str) and final_url != validated_url:
+                    validate_doc_cache_url(final_url, dns_resolver=dns_resolver)
+                status_code = int(getattr(resp, "status", 200))
+                raw_headers = dict(resp.headers.items()) if getattr(resp, "headers", None) else {}
+                body_bytes = resp.read()
+        except urllib.error.HTTPError as herr:
+            if herr.code == 304:
+                status_code = 304
+                raw_headers = dict(herr.headers.items()) if herr.headers else {}
+                body_bytes = b""
+            else:
+                raise
+
+    norm_headers = {str(k).lower(): str(v) for k, v in (raw_headers or {}).items()}
+    resp_etag = norm_headers.get("etag")
+    resp_lm = norm_headers.get("last-modified")
+
+    if status_code == 304 and cached_entry is not None:
+        eff_etag = resp_etag or cached_entry.get("etag")
+        eff_lm = resp_lm or cached_entry.get("last_modified")
+        if resp_etag or resp_lm:
+            updated = dict(cached_entry)
+            updated["etag"] = eff_etag
+            updated["last_modified"] = eff_lm
+            updated["revalidated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            _atomic_write_json(cache_path, updated)
+        return {
+            "url": validated_url,
+            "status_code": 304,
+            "content": str(cached_entry.get("content", "")),
+            "etag": eff_etag,
+            "last_modified": eff_lm,
+            "cache_hit": True,
+            "cached": True,
+            "revalidated_304": True,
+            "bytes_downloaded": 0,
+            "cache_file": str(cache_path),
+        }
+
+    text_content = body_bytes.decode("utf-8", errors="replace")
+    has_validator = bool(resp_etag or resp_lm)
+    if status_code == 200 and has_validator:
+        entry = {
+            "url": validated_url,
+            "etag": resp_etag,
+            "last_modified": resp_lm,
+            "content_type": norm_headers.get("content-type", ""),
+            "fetched_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "content": text_content,
+        }
+        _atomic_write_json(cache_path, entry)
+        return {
+            "url": validated_url,
+            "status_code": status_code,
+            "content": text_content,
+            "etag": resp_etag,
+            "last_modified": resp_lm,
+            "cache_hit": False,
+            "cached": True,
+            "revalidated_304": False,
+            "bytes_downloaded": len(body_bytes),
+            "cache_file": str(cache_path),
+        }
+
+    # Never cache pages lacking validators or non-200 responses (e.g. 304 without prior cache)
+    return {
+        "url": validated_url,
+        "status_code": status_code,
+        "content": text_content,
+        "etag": None,
+        "last_modified": None,
+        "cache_hit": False,
+        "cached": False,
+        "revalidated_304": False,
+        "bytes_downloaded": len(body_bytes),
+        "cache_file": None,
+    }
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1983,6 +2239,10 @@ def main() -> int:
     parser.add_argument("--annotate-chub", type=str, default=None, help="Validate and save a Context Hub annotation for entry ID (e.g. stripe/api)")
     parser.add_argument("--note", type=str, default="", help="Annotation text for --annotate-chub")
     parser.add_argument("--sync-chub-annotations", action="store_true", help="Sync sanitized Context Hub annotations into the Obsidian Vault")
+    parser.add_argument("--fetch-doc-cached", type=str, default=None, help="Fetch HTTPS documentation URL with SSRF guard and ETag/Last-Modified cache")
+    parser.add_argument("--cache-dir", type=Path, default=None, help="Override SDD doc cache directory")
+    parser.add_argument("--workdir", type=Path, default=None, help="Override working directory for SDD doc cache")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output")
 
     args = parser.parse_args()
 
@@ -2080,6 +2340,15 @@ def main() -> int:
             res = sync_chub_annotations(
                 vault_dir=args.vault_dir,
                 chub_dir=args.chub_dir,
+            )
+            print(json.dumps(res, indent=2))
+            return 0
+
+        if args.fetch_doc_cached is not None:
+            res = fetch_doc_cached(
+                args.fetch_doc_cached,
+                cache_dir=args.cache_dir,
+                workdir=args.workdir,
             )
             print(json.dumps(res, indent=2))
             return 0

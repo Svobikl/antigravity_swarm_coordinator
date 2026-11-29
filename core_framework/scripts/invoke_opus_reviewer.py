@@ -25,16 +25,24 @@ Adversarial Engine + Gemini 4 Neon (High) whenever Claude Opus 5.5 credits/quota
 
 import argparse
 import ast
+import datetime
+import fnmatch
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import math
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 import textwrap
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import deque
 from pathlib import Path
 
@@ -1265,16 +1273,56 @@ def _extract_ast_symbols_from_source(
     return symbols
 
 
+_BLIND_CLAIM_LINE_RE = re.compile(
+    r"^\s*(?:[+\- ]\s*)?(?:#|//|/\*|\*|--|<!--|>|\*\*|[-•])?\s*\**(?:AUTHOR[ _-]?CLAIM|CORRECTNESS[ _-]?CLAIM|CLAIM|WHY[ _-]+THIS[ _-]+MATTERS|SELF[ _-]?ASSESSMENT|CONFIDENCE[ _-]?CLAIM|PROOF[ _-]+OF[ _-]+CORRECTNESS)\**\s*:",
+    re.IGNORECASE,
+)
+_BLIND_CLAIM_INLINE_RE = re.compile(
+    r"\s*(?:#|//|/\*)\s*\**(?:AUTHOR[ _-]?CLAIM|CORRECTNESS[ _-]?CLAIM|CLAIM|WHY[ _-]+THIS[ _-]+MATTERS)\**\s*:.*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_blind_claims(text: str) -> tuple[str, int]:
+    """Strip author CLAIM:/WHY THIS MATTERS:/self-anchoring lines from blind packets."""
+    if not text:
+        return text, 0
+    kept: list[str] = []
+    stripped_count = 0
+    for line in text.splitlines():
+        if _BLIND_CLAIM_LINE_RE.match(line):
+            stripped_count += 1
+            continue
+        cleaned_line, n_sub = _BLIND_CLAIM_INLINE_RE.subn("", line)
+        if n_sub:
+            stripped_count += n_sub
+            if cleaned_line.strip() in ("+", "-", ""):
+                continue
+            kept.append(cleaned_line.rstrip())
+        else:
+            kept.append(line)
+    out = "\n".join(kept)
+    if text.endswith("\n") and out:
+        out += "\n"
+    return out, stripped_count
+
+
 def prepare_blind_review_packet(
     diff_content: str = "",
     workdir: Path | None = None,
     plan_path: Path | None = None,  # Explicitly ignored: Stage-1 blind review must never leak plan metadata/notes/matrix
     diff_path: Path | None = None,
+    contract_text: str | None = None,
 ) -> dict:
     """Build a Stage-1 RETRACE blind review packet containing ONLY raw code diff (.asw/ stripped), deduplicated mirrors, and AST symbols."""
     del plan_path  # Never read plan_path in blind stage
     encode_toon, _encode_smart, dumps_smart = _load_toon_codec()
     raw_diff_text = diff_content if diff_content else read_text_resilient(diff_path)
+    raw_diff_text, stripped_claims_count = _strip_blind_claims(raw_diff_text)
+    cleaned_contract = ""
+    if contract_text:
+        cleaned_contract, c_stripped = _strip_blind_claims(contract_text)
+        stripped_claims_count += c_stripped
     eff_workdir = workdir.resolve() if workdir else Path.cwd().resolve()
 
     # Split into per-file sections and strip .asw/ plan/review/evidence/scratch hunks
@@ -1286,6 +1334,8 @@ def prepare_blind_review_packet(
                 sections.append(current_sec)
             current_sec = [line]
         else:
+            if not current_sec and not line.strip():
+                continue
             current_sec.append(line)
     if current_sec:
         sections.append(current_sec)
@@ -1315,6 +1365,9 @@ def prepare_blind_review_packet(
                 parts = ln.strip().split()
                 if parts:
                     sec_file = _clean_blind_diff_path(parts[-1])
+        # Skip non-diff preamble prose sections that lack any file header
+        if not sec_file and not any(ln.startswith(("diff --git ", "--- ", "+++ ", "@@ ")) for ln in sec):
+            continue
         if _is_blind_stripped_path(sec_file):
             if sec_file not in stripped_files:
                 stripped_files.append(sec_file)
@@ -1449,6 +1502,14 @@ def prepare_blind_review_packet(
                 lines.append("- **Branches**: *(linear / no control-flow branches)*")
             lines.append("")
 
+    if cleaned_contract.strip():
+        lines.extend([
+            "## Contract (Claim-Stripped)",
+            "",
+            cleaned_contract.strip(),
+            "",
+        ])
+
     lines.extend([
         "## Raw Code Diff (`.asw/` stripped)",
         "",
@@ -1463,11 +1524,1049 @@ def prepare_blind_review_packet(
         "opt_tokens": 0.0,
         "files": changed_files,
         "stripped_files": stripped_files,
+        "stripped_claims_count": stripped_claims_count,
         "collapsed_mirrors": collapsed_mirrors,
         "ast_changed_symbols": ast_symbols,
         "raw_diff": filtered_diff,
         "packet_text": packet_text,
     }
+
+
+_FG_STRING_LITERAL_RE = re.compile(r'(["\'])(?:\\.|(?!\1).)*\1')
+_FG_ALLOW_RE = re.compile(r"\bfloor-guard-allow\s*:", re.IGNORECASE)
+_FG_SUPPRESSION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"@ts-ignore\b"),
+    re.compile(r"@ts-nocheck\b"),
+    re.compile(r"\beslint-disable(?:-next-line|-line)?\b"),
+    re.compile(r"\bbiome-ignore\b"),
+    re.compile(r"#\s*noqa\b"),
+    re.compile(r"#\s*type:\s*ignore\b"),
+    re.compile(r"\bpragma:\s*no\s+cover\b"),
+    re.compile(r"\bistanbul\s+ignore\b"),
+    re.compile(r"\bnosemgrep\b"),
+    re.compile(r"\bgitleaks:allow\b"),
+    re.compile(r"\bstryker\s+disable\b", re.IGNORECASE),
+)
+_FG_SKIP_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"@pytest\.mark\.skip\b"),
+    re.compile(r"@unittest\.skip\b"),
+    re.compile(r"\bxit\s*\("),
+    re.compile(r"\bxdescribe\s*\("),
+    re.compile(r"\bt\.Skip\s*\("),
+)
+_FG_GENERIC_SKIP_RE = re.compile(r"\.skip\s*\(")
+_FG_NAMED_SKIP_RE = re.compile(r"\b(?:it|test|describe|suite|context|pytest)\.skip\s*\(")
+_FG_ASSERTION_RE = re.compile(
+    r"\bassert\s+|\bassert\s*\(|self\.assert[A-Za-z0-9_]*\s*\(|\bexpect\s*\("
+)
+_FG_COMPARISON_THRESHOLD_RE = re.compile(
+    r"(?P<lhs>.*?)(?P<op>>=|<=|>|<)\s*(?P<num>-?\d+(?:\.\d+)?)\s*%?"
+)
+_FG_KV_THRESHOLD_RE = re.compile(
+    r"^\s*(?:[-*]\s+)?[\"']?(?P<key>[A-Za-z0-9_.-]+)[\"']?\s*[:=]\s*(?P<num>-?\d+(?:\.\d+)?)\s*%?"
+)
+_FG_NORMATIVE_RULE_RE = re.compile(
+    r"^\s*(?:[-*]|\d+\.)\s+.*\b(?:must|never|always|forbidden|required|prohibited)\b",
+    re.IGNORECASE,
+)
+
+
+def _fg_strip_strings(line: str) -> str:
+    return _FG_STRING_LITERAL_RE.sub('""', line)
+
+
+def _fg_is_test_file(rel_path: str) -> bool:
+    norm = _norm_rel(rel_path).lower()
+    if not norm or norm == "/dev/null":
+        return False
+    base = Path(norm).name
+    if (
+        base.startswith("test_")
+        or base.endswith(("_test.py", "_test.go", "_test.rs", "_test.cpp", "_test.cc"))
+        or ".test." in base
+        or ".spec." in base
+    ):
+        return True
+    return norm.startswith(("tests/", "test/")) or "/tests/" in norm or "/test/" in norm
+
+
+def _fg_load_constraintsignore(workdir: Path | None) -> list[str]:
+    base = workdir.resolve() if workdir else Path.cwd().resolve()
+    ignore_path = base / ".constraintsignore"
+    if not ignore_path.is_file():
+        return []
+    patterns: list[str] = []
+    for raw in read_text_resilient(ignore_path).splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        patterns.append(line.replace("\\", "/"))
+    return patterns
+
+
+def _fg_matches_ignore(rel_path: str, patterns: list[str]) -> bool:
+    norm = _norm_rel(rel_path)
+    if not norm or not patterns:
+        return False
+    for pat in patterns:
+        p = pat.lstrip("./")
+        if p.endswith("/") and (norm.startswith(p) or f"/{p}" in f"/{norm}"):
+            return True
+        if p.endswith("/**"):
+            prefix = p[:-3].rstrip("/")
+            if norm == prefix or norm.startswith(prefix + "/"):
+                return True
+        if fnmatch.fnmatch(norm, p) or fnmatch.fnmatch(Path(norm).name, p):
+            return True
+    return False
+
+
+def _fg_normalize_rule_key(raw_key: str) -> str:
+    cleaned = re.sub(r"^[\s\-*•0-9.:\"'`]+", "", raw_key.strip().lower())
+    cleaned = re.sub(r"[\"'`:\s]+$", "", cleaned)
+    cleaned = re.sub(r"[^a-z0-9_.-]+", "_", cleaned).strip("_")
+    return cleaned
+
+
+def _fg_extract_threshold_spec(line_text: str) -> tuple[str, str, float] | None:
+    stripped = line_text.strip()
+    if not stripped or stripped.startswith(("#", "//", "<!--", "{", "}", "[", "]")):
+        return None
+    m_cmp = _FG_COMPARISON_THRESHOLD_RE.search(stripped)
+    if m_cmp:
+        key = _fg_normalize_rule_key(m_cmp.group("lhs"))
+        if key:
+            direction = "lower" if m_cmp.group("op") in (">=", ">") else "upper"
+            return key, direction, float(m_cmp.group("num"))
+    m_kv = _FG_KV_THRESHOLD_RE.match(stripped)
+    if m_kv:
+        key = _fg_normalize_rule_key(m_kv.group("key"))
+        val = float(m_kv.group("num"))
+        if any(tok in key for tok in ("max", "ceiling", "limit", "at_most", "maximum", "budget", "cap")):
+            return key, "upper", val
+        if any(tok in key for tok in ("min", "floor", "at_least", "minimum", "coverage", "threshold", "score")):
+            return key, "lower", val
+    return None
+
+
+def _fg_extract_normative_key(line_text: str, is_json: bool) -> str | None:
+    stripped = line_text.strip()
+    if not stripped:
+        return None
+    if is_json:
+        m_kv = re.match(r'^"([A-Za-z0-9_.-]+)"\s*:', stripped)
+        if m_kv:
+            k = _fg_normalize_rule_key(m_kv.group(1))
+            if k not in ("description", "notes", "comment", "updated_at", "timestamp"):
+                return f"json:{k}"
+        return None
+    if _FG_NORMATIVE_RULE_RE.match(stripped):
+        return "md:" + _fg_normalize_rule_key(stripped)[:64]
+    return None
+
+
+def _fg_make_finding(rule: str, rel_file: str, line_no: int) -> dict:
+    loc = f"{rel_file}:{line_no}"
+    return {
+        "rule": rule,
+        "file": rel_file,
+        "line": line_no,
+        "location": loc,
+        "level": "CRITICAL",
+        "message": f"Floor guard rule '{rule}' violated at {loc}",
+    }
+
+
+def audit_floor_guard(diff_text: str, workdir: Path | None = None) -> dict:
+    """Audit a unified diff for anti-weakening floor-guard violations without echoing raw lines."""
+    ignore_patterns = _fg_load_constraintsignore(workdir)
+    findings: list[dict] = []
+    checked_files: list[str] = []
+    exemptions_applied = 0
+
+    sections: list[list[str]] = []
+    cur_sec: list[str] = []
+    for raw_ln in diff_text.splitlines():
+        if raw_ln.startswith("diff --git "):
+            if cur_sec:
+                sections.append(cur_sec)
+            cur_sec = [raw_ln]
+        else:
+            cur_sec.append(raw_ln)
+    if cur_sec:
+        sections.append(cur_sec)
+
+    for sec in sections:
+        if not any(ln.strip() for ln in sec):
+            continue
+        old_path = ""
+        new_path = ""
+        is_deleted = False
+        for ln in sec:
+            if _BLIND_HUNK_HEADER_RE.match(ln):
+                break
+            if ln.startswith("diff --git "):
+                parts = ln.strip().split()
+                if len(parts) >= 4:
+                    old_path = _clean_blind_diff_path(parts[2])
+                    new_path = _clean_blind_diff_path(parts[3])
+            elif ln.startswith("deleted file mode"):
+                is_deleted = True
+            elif ln.startswith("--- "):
+                cand = _clean_blind_diff_path(ln[4:])
+                if cand != "/dev/null":
+                    old_path = cand
+            elif ln.startswith("+++ "):
+                cand = _clean_blind_diff_path(ln[4:])
+                if cand == "/dev/null":
+                    is_deleted = True
+                else:
+                    new_path = cand
+
+        rel_file = new_path if new_path and new_path != "/dev/null" else old_path
+        if not rel_file or rel_file == "/dev/null":
+            continue
+        checked_files.append(rel_file)
+
+        if _fg_matches_ignore(rel_file, ignore_patterns):
+            exemptions_applied += 1
+            continue
+
+        if is_deleted:
+            if _fg_is_test_file(old_path or rel_file):
+                findings.append(_fg_make_finding("test-file-deleted", old_path or rel_file, 1))
+            continue
+
+        is_test_file = _fg_is_test_file(rel_file)
+        base_low = Path(rel_file).name.lower()
+        is_constraints_file = base_low in ("constraints.md", "program_invariants.json")
+        is_doc_file = rel_file.lower().endswith((".md", ".rst", ".txt")) and not is_constraints_file
+
+        old_line_no = 0
+        new_line_no = 0
+        in_hunk = False
+        unexempted_removed_assertions = 0
+        added_assertions = 0
+        first_unexempted_assert_line = 1
+        hunk_removed_assertions = 0
+        hunk_added_assertions = 0
+        hunk_first_removed_assert_line = 1
+        hunk_has_allow = False
+        hunk_idx = 0
+
+        removed_thresholds: list[tuple[str, str, float, int]] = []
+        added_thresholds: list[tuple[str, str, float, int, bool]] = []
+        removed_normative: list[tuple[str, int, int]] = []
+        added_normative: set[str] = set()
+        hunk_allow_map: dict[int, bool] = {}
+
+        def _flush_assertion_hunk() -> None:
+            nonlocal unexempted_removed_assertions, added_assertions, first_unexempted_assert_line
+            added_assertions += hunk_added_assertions
+            if hunk_removed_assertions > 0 and not hunk_has_allow:
+                if unexempted_removed_assertions == 0:
+                    first_unexempted_assert_line = hunk_first_removed_assert_line
+                unexempted_removed_assertions += hunk_removed_assertions
+
+        for ln in sec:
+            hm = _BLIND_HUNK_HEADER_RE.match(ln)
+            if hm:
+                if in_hunk:
+                    _flush_assertion_hunk()
+                old_line_no = int(hm.group(1))
+                new_line_no = int(hm.group(3))
+                in_hunk = True
+                hunk_idx += 1
+                hunk_removed_assertions = 0
+                hunk_added_assertions = 0
+                hunk_first_removed_assert_line = 1
+                hunk_has_allow = False
+                hunk_allow_map[hunk_idx] = False
+                continue
+            if not in_hunk:
+                continue
+
+            if ln.startswith("+") and not ln.startswith("+++"):
+                content = ln[1:]
+                cur_new = new_line_no
+                new_line_no += 1
+                code_no_str = _fg_strip_strings(content)
+                has_allow = bool(_FG_ALLOW_RE.search(code_no_str))
+                if has_allow:
+                    exemptions_applied += 1
+                    hunk_has_allow = True
+                    hunk_allow_map[hunk_idx] = True
+
+                # Rule 1: Suppressions
+                if not is_doc_file and not has_allow and base_low != ".constraintsignore":
+                    if any(pat.search(code_no_str) for pat in _FG_SUPPRESSION_PATTERNS):
+                        findings.append(_fg_make_finding("suppression-added", rel_file, cur_new))
+
+                # Rule 2a: Added test skips
+                if not is_doc_file and not has_allow:
+                    skip_hit = any(pat.search(code_no_str) for pat in _FG_SKIP_PATTERNS) or (
+                        bool(_FG_GENERIC_SKIP_RE.search(code_no_str))
+                        if is_test_file
+                        else bool(_FG_NAMED_SKIP_RE.search(code_no_str))
+                    )
+                    if skip_hit:
+                        findings.append(_fg_make_finding("test-skip-added", rel_file, cur_new))
+
+                # Rule 3: Assertions added in surviving test files
+                if is_test_file and not code_no_str.lstrip().startswith(("#", "//", "/*", "*")):
+                    if _FG_ASSERTION_RE.search(code_no_str):
+                        hunk_added_assertions += 1
+
+                # Rule 4: Thresholds & rules added in CONSTRAINTS.md / PROGRAM_INVARIANTS.json
+                if is_constraints_file:
+                    spec = _fg_extract_threshold_spec(content)
+                    if spec is not None:
+                        added_thresholds.append((spec[0], spec[1], spec[2], cur_new, has_allow))
+                    norm_k = _fg_extract_normative_key(content, is_json=base_low.endswith(".json"))
+                    if norm_k:
+                        added_normative.add(norm_k)
+
+            elif ln.startswith("-") and not ln.startswith("---"):
+                content = ln[1:]
+                cur_old = old_line_no
+                old_line_no += 1
+                code_no_str = _fg_strip_strings(content)
+
+                if is_test_file and not code_no_str.lstrip().startswith(("#", "//", "/*", "*")):
+                    if _FG_ASSERTION_RE.search(code_no_str):
+                        if hunk_removed_assertions == 0:
+                            hunk_first_removed_assert_line = cur_old
+                        hunk_removed_assertions += 1
+
+                if is_constraints_file:
+                    spec = _fg_extract_threshold_spec(content)
+                    if spec is not None:
+                        removed_thresholds.append((spec[0], spec[1], spec[2], cur_old))
+                    else:
+                        norm_k = _fg_extract_normative_key(content, is_json=base_low.endswith(".json"))
+                        if norm_k:
+                            removed_normative.append((norm_k, cur_old, hunk_idx))
+
+            elif not ln.startswith("\\"):
+                old_line_no += 1
+                new_line_no += 1
+
+        if in_hunk:
+            _flush_assertion_hunk()
+
+        if is_test_file and unexempted_removed_assertions > added_assertions:
+            findings.append(_fg_make_finding("assertion-removed", rel_file, first_unexempted_assert_line))
+
+        if is_constraints_file:
+            added_by_key: dict[str, list[tuple[str, float, int, bool]]] = {}
+            for ak, adir, aval, aline, aallow in added_thresholds:
+                added_by_key.setdefault(ak, []).append((adir, aval, aline, aallow))
+
+            for rk, rdir, rval, rline in removed_thresholds:
+                matches = added_by_key.get(rk, [])
+                if not matches:
+                    findings.append(_fg_make_finding("rule-removed", rel_file, rline))
+                    continue
+                for _adir, aval, aline, aallow in matches:
+                    if aallow:
+                        continue
+                    if rdir == "lower" and aval < rval:
+                        findings.append(_fg_make_finding("threshold-loosened", rel_file, aline))
+                    elif rdir == "upper" and aval > rval:
+                        findings.append(_fg_make_finding("threshold-loosened", rel_file, aline))
+
+            for nk, nline, nhunk in removed_normative:
+                if nk not in added_normative and not hunk_allow_map.get(nhunk, False):
+                    findings.append(_fg_make_finding("rule-removed", rel_file, nline))
+
+    return {
+        "passed": len(findings) == 0,
+        "status": "PASS" if not findings else "FAIL",
+        "findings": findings,
+        "checked_files": checked_files,
+        "exemptions_applied": exemptions_applied,
+    }
+
+
+def detect_doubt_theater(review_cycles: list[dict] | dict) -> dict:
+    """Flag DOUBT_THEATER_WARNING if >= 2 consecutive cycles surface substantive warnings/findings with 0 actionable items."""
+    if isinstance(review_cycles, dict):
+        raw_cycles = (
+            review_cycles.get("cycles")
+            or review_cycles.get("review_cycles")
+            or review_cycles.get("history")
+            or []
+        )
+    elif isinstance(review_cycles, list):
+        raw_cycles = review_cycles
+    else:
+        raw_cycles = []
+
+    consecutive = 0
+    max_consecutive = 0
+    breakdown: list[dict] = []
+
+    for idx, cyc in enumerate(raw_cycles, 1):
+        if not isinstance(cyc, dict):
+            consecutive = 0
+            continue
+
+        # Count substantive warnings/findings
+        substantive = 0
+        for key in ("substantive_warnings", "substantive_findings", "warnings", "findings"):
+            val = cyc.get(key)
+            if isinstance(val, int):
+                substantive += max(0, val)
+            elif isinstance(val, list):
+                for item in val:
+                    if isinstance(item, dict):
+                        lvl = str(item.get("level", item.get("severity", ""))).upper()
+                        if item.get("substantive") is False or lvl in ("INFO", "NIT", "STYLE"):
+                            continue
+                        substantive += 1
+                    elif str(item).strip():
+                        substantive += 1
+
+        if substantive == 0:
+            for cnt_key in ("warning_count", "finding_count"):
+                cval = cyc.get(cnt_key)
+                if isinstance(cval, int) and cval > 0:
+                    substantive += cval
+
+        # Count actionable items
+        actionable = 0
+        for akey in ("actionable", "actionable_items"):
+            aval = cyc.get(akey)
+            if isinstance(aval, int):
+                actionable += max(0, aval)
+            elif isinstance(aval, list):
+                actionable += len([x for x in aval if x is not None and str(x).strip()])
+        acount = cyc.get("actionable_count")
+        if isinstance(acount, int):
+            actionable += max(0, acount)
+
+        triage_val = cyc.get("triage") or cyc.get("triaged")
+        if isinstance(triage_val, list):
+            for titem in triage_val:
+                if isinstance(titem, dict):
+                    tag = str(titem.get("route", titem.get("tag", ""))).lower().strip("[] ")
+                    if tag in ("patch", "bad_plan", "intent_gap") or titem.get("actionable") is True:
+                        actionable += 1
+                elif isinstance(titem, str):
+                    if any(tg in titem.lower() for tg in ("[patch]", "[bad_plan]", "[intent_gap]")):
+                        actionable += 1
+        elif isinstance(triage_val, dict):
+            for rk in ("patch", "bad_plan", "intent_gap"):
+                rv = triage_val.get(rk)
+                if isinstance(rv, int):
+                    actionable += max(0, rv)
+                elif isinstance(rv, list):
+                    actionable += len(rv)
+
+        if isinstance(cyc.get("findings"), list):
+            for fitem in cyc["findings"]:
+                if isinstance(fitem, dict):
+                    tag = str(fitem.get("route", fitem.get("triage", ""))).lower().strip("[] ")
+                    if fitem.get("actionable") is True or tag in ("patch", "bad_plan", "intent_gap"):
+                        actionable += 1
+
+        is_theater = substantive > 0 and actionable == 0
+        if is_theater:
+            consecutive += 1
+            if consecutive > max_consecutive:
+                max_consecutive = consecutive
+        else:
+            consecutive = 0
+
+        breakdown.append({
+            "cycle": cyc.get("cycle", idx),
+            "substantive_count": substantive,
+            "actionable_count": actionable,
+            "empty_action_cycle": is_theater,
+        })
+
+    triggered = max_consecutive >= 2
+    return {
+        "doubt_theater_detected": triggered,
+        "warning_code": "DOUBT_THEATER_WARNING" if triggered else None,
+        "consecutive_cycles": max_consecutive,
+        "total_cycles": len(raw_cycles),
+        "cycle_breakdown": breakdown,
+        "message": (
+            f"DOUBT_THEATER_WARNING: {max_consecutive} consecutive review cycles produced substantive findings/warnings with 0 actionable items."
+            if triggered
+            else "OK"
+        ),
+    }
+
+
+_SECRET_SCRUB_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"),
+        "[REDACTED_PRIVATE_KEY]",
+    ),
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{8,}\b"), "[REDACTED_API_KEY]"),
+    (re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}\b"), "[REDACTED_STRIPE_KEY]"),
+    (re.compile(r"\bwhsec_[A-Za-z0-9]{8,}\b"), "[REDACTED_WEBHOOK_SECRET]"),
+    (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}\b"), "[REDACTED_GITHUB_TOKEN]"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{8,}\b"), "[REDACTED_GITHUB_TOKEN]"),
+    (re.compile(r"\bAIza[A-Za-z0-9_-]{8,}\b"), "[REDACTED_GOOGLE_KEY]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_AWS_KEY]"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{8,}\b"), "[REDACTED_SLACK_TOKEN]"),
+    (re.compile(r"\bBearer\s+[A-Za-z0-9._\-+/=]{8,}\b", re.IGNORECASE), "Bearer [REDACTED_TOKEN]"),
+    (
+        re.compile(
+            r"\b(OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|OPENROUTER_API_KEY|"
+            r"JWT_SECRET|API_KEY_SECRET|STORAGE_ENCRYPTION_KEY|SECRET_KEY|PASSWORD|TOKEN)"
+            r"(\s*=\s*)([^\s\r\n]+)",
+            re.IGNORECASE,
+        ),
+        r"\1\2[REDACTED_SECRET]",
+    ),
+)
+_IPV4_CANDIDATE_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+
+
+def _load_omniroute_guard_module():
+    sibling = Path(__file__).resolve().parent / "omniroute_guard.py"
+    if not sibling.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("_omniroute_guard_bridge", sibling)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def scrub_secrets_for_external_review(text: str) -> tuple[str, int]:
+    """Scrub API keys, Stripe/webhook keys, env secrets, private keys, and private IPs before consented review."""
+    if not text:
+        return text, 0
+    cleaned = text
+    total_redactions = 0
+    for rx, repl in _SECRET_SCRUB_PATTERNS:
+        cleaned, count = rx.subn(repl, cleaned)
+        total_redactions += count
+
+    ip_redactions = 0
+
+    def _scrub_private_ip(match: re.Match[str]) -> str:
+        nonlocal ip_redactions
+        cand = match.group(0)
+        try:
+            ip_obj = ipaddress.ip_address(cand)
+        except ValueError:
+            return cand
+        if ip_obj.is_private and not ip_obj.is_loopback and not ip_obj.is_unspecified:
+            ip_redactions += 1
+            return "[PRIVATE_IP_REDACTED]"
+        return cand
+
+    cleaned = _IPV4_CANDIDATE_RE.sub(_scrub_private_ip, cleaned)
+    total_redactions += ip_redactions
+
+    guard_mod = _load_omniroute_guard_module()
+    if guard_mod is not None and hasattr(guard_mod, "redact_payload_secrets"):
+        delegated = guard_mod.redact_payload_secrets(cleaned)
+        if delegated != cleaned:
+            total_redactions += 1
+            cleaned = delegated
+    return cleaned, total_redactions
+
+
+def validate_omniroute_loopback_endpoint(endpoint: str) -> str:
+    """Strictly allow only loopback OmniRoute HTTP/HTTPS endpoints (127.0.0.1 / localhost / ::1)."""
+    raw = (endpoint or "").strip()
+    if not raw:
+        raise ValueError("CONSENT_REQUIRED: Empty OmniRoute endpoint.")
+    low = raw.lower()
+    if "mitm" in low or "wreq-js" in low:
+        raise ValueError("CONSENT_REQUIRED: Prohibited MITM/wreq-js endpoint marker detected.")
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError(f"CONSENT_REQUIRED: Unsupported OmniRoute scheme {parsed.scheme!r}.")
+    host = (parsed.hostname or "").strip().lower()
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError(f"CONSENT_REQUIRED: Non-loopback OmniRoute endpoint rejected ({host!r}).")
+    return raw.rstrip("/")
+
+
+_LOCAL_LLM_PROBE_TARGETS: tuple[tuple[str, str, str], ...] = (
+    ("ollama", "http://127.0.0.1:11434/api/tags", "http://127.0.0.1:11434/v1"),
+    ("lm_studio", "http://127.0.0.1:1234/v1/models", "http://127.0.0.1:1234/v1"),
+    ("llama_cpp", "http://127.0.0.1:8080/v1/models", "http://127.0.0.1:8080/v1"),
+    ("vllm", "http://127.0.0.1:8000/v1/models", "http://127.0.0.1:8000/v1"),
+)
+
+
+def discover_local_llm_servers(
+    timeout: float = 0.35,
+    probes: list[tuple[str, str, str]] | tuple[tuple[str, str, str], ...] | None = None,
+) -> list[dict]:
+    """Auto-discover running local LLM servers on 127.0.0.1 (:11434, :1234, :8080, :8000)."""
+    targets = list(probes) if probes is not None else list(_LOCAL_LLM_PROBE_TARGETS)
+    discovered: list[dict] = []
+    for provider, probe_url, base_endpoint in targets:
+        try:
+            req = urllib.request.Request(
+                probe_url,
+                headers={"Accept": "application/json"},
+                method="GET",
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if int(getattr(resp, "status", 200)) != 200:
+                    continue
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError, ValueError):
+            continue
+
+        models: list[str] = []
+        if isinstance(payload, dict):
+            if isinstance(payload.get("models"), list):
+                for item in payload["models"]:
+                    if isinstance(item, dict):
+                        name = str(item.get("name") or item.get("model") or item.get("id") or "").strip()
+                        if name and name not in models:
+                            models.append(name)
+                    elif isinstance(item, str) and item.strip() and item.strip() not in models:
+                        models.append(item.strip())
+            if isinstance(payload.get("data"), list):
+                for item in payload["data"]:
+                    if isinstance(item, dict):
+                        name = str(item.get("id") or item.get("name") or "").strip()
+                        if name and name not in models:
+                            models.append(name)
+        discovered.append({
+            "provider": provider,
+            "endpoint": base_endpoint.rstrip("/"),
+            "probe_url": probe_url,
+            "models": models,
+        })
+    return discovered
+
+
+def _validate_ip_for_local_llm(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, user_provided: bool) -> bool:
+    """Return True iff IP is safe for local LLM usage (loopback, or private LAN when user_provided=True)."""
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        return _validate_ip_for_local_llm(ip_obj.ipv4_mapped, user_provided=user_provided)
+    # Check link-local/unspecified/multicast BEFORE is_private (link-local overlaps is_private in Python),
+    # and check is_loopback BEFORE is_reserved (IPv6 ::1 has is_reserved=True in Python ipaddress).
+    if ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
+        return False
+    if ip_obj.is_loopback:
+        return True
+    if ip_obj.is_reserved:
+        return False
+    if user_provided and ip_obj.is_private:
+        return True
+    return False
+
+
+def validate_local_llm_endpoint(
+    endpoint: str,
+    user_provided: bool = False,
+    dns_resolver=None,
+) -> str:
+    """Validate local/LAN LLM URL: loopback always allowed, private LAN allowed only if user_provided=True; blocks link-local metadata and public plaintext http://."""
+    raw = (endpoint or "").strip()
+    if not raw:
+        raise ValueError("CONSENT_REQUIRED: Empty local LLM endpoint.")
+    low = raw.lower()
+    if "mitm" in low or "wreq-js" in low:
+        raise ValueError("CONSENT_REQUIRED: Prohibited MITM/wreq-js endpoint marker detected.")
+    parsed = urllib.parse.urlparse(raw)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"CONSENT_REQUIRED: Unsupported local LLM scheme {parsed.scheme!r}.")
+    if parsed.username or parsed.password:
+        raise ValueError("CONSENT_REQUIRED: Embedded credentials in endpoint URL are prohibited.")
+
+    host = (parsed.hostname or "").strip().rstrip(".").lower()
+    if not host:
+        raise ValueError("CONSENT_REQUIRED: Endpoint URL must include a valid hostname or IP.")
+    if host in ("localhost", "ip6-localhost", "ip6-loopback") or host.endswith(".localhost"):
+        return raw.rstrip("/")
+
+    # Check literal IP address via ipaddress
+    try:
+        ip_obj = ipaddress.ip_address(host.split("%", 1)[0])
+        is_literal = True
+    except ValueError:
+        ip_obj = None
+        is_literal = False
+
+    if is_literal and ip_obj is not None:
+        if _validate_ip_for_local_llm(ip_obj, user_provided=user_provided):
+            return raw.rstrip("/")
+        raise ValueError(
+            f"CONSENT_REQUIRED: Endpoint IP {host!r} rejected (link-local metadata, unspecified, or non-local/public host)."
+        )
+
+    # Hostname path: only resolve if user_provided=True; otherwise reject non-loopback hostnames
+    if not user_provided:
+        raise ValueError(f"CONSENT_REQUIRED: Non-loopback local LLM hostname rejected ({host!r}).")
+
+    if dns_resolver is not None:
+        resolved_ips = list(dns_resolver(host) or [])
+    else:
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
+            resolved_ips = [str(info[4][0]) for info in infos if info and len(info) >= 5 and info[4]]
+        except OSError as exc:
+            raise ValueError(f"CONSENT_REQUIRED: Unable to resolve custom local hostname {host!r}: {exc}") from exc
+
+    if not resolved_ips:
+        raise ValueError(f"CONSENT_REQUIRED: No addresses resolved for custom local hostname {host!r}.")
+
+    for ip_str in resolved_ips:
+        try:
+            res_ip = ipaddress.ip_address(ip_str.split("%", 1)[0])
+        except ValueError as exc:
+            raise ValueError(f"CONSENT_REQUIRED: Invalid resolved address {ip_str!r}.") from exc
+        if not _validate_ip_for_local_llm(res_ip, user_provided=True):
+            raise ValueError(
+                f"CONSENT_REQUIRED: Custom endpoint {host!r} resolved to disallowed IP {ip_str!r} (metadata or public host)."
+            )
+    return raw.rstrip("/")
+
+
+def _resolve_consent_record(raw_data: dict, task_id: str | None = None) -> tuple[dict | None, str | None]:
+    """Resolve consent record from either top-level schema or omniroute_guard.py data['tasks'][task_id] schema."""
+    if not isinstance(raw_data, dict):
+        return None, "CONSENT_REQUIRED: Consent payload must be a JSON object."
+
+    if isinstance(raw_data.get("tasks"), dict):
+        tasks_map = raw_data["tasks"]
+        if not tasks_map:
+            return None, "CONSENT_REQUIRED: Consent store has no task-scoped entries."
+        cand = None
+        if task_id and isinstance(tasks_map.get(task_id), dict):
+            cand = tasks_map[task_id]
+        elif isinstance(tasks_map.get("default"), dict):
+            cand = tasks_map["default"]
+        elif len(tasks_map) == 1:
+            only_val = next(iter(tasks_map.values()))
+            if isinstance(only_val, dict):
+                cand = only_val
+        else:
+            dict_entries = [v for v in tasks_map.values() if isinstance(v, dict)]
+            if dict_entries:
+                dict_entries.sort(key=lambda r: str(r.get("recorded_at", "")))
+                cand = dict_entries[-1]
+        if not isinstance(cand, dict):
+            return None, "CONSENT_REQUIRED: No valid task consent record found."
+        return cand, None
+
+    return raw_data, None
+
+
+def _read_consent_stored_endpoint(workdir: Path, task_id: str | None = None) -> str | None:
+    consent_path = workdir / ".asw" / "state" / "omniroute_consent.json"
+    if not consent_path.is_file():
+        return None
+    try:
+        raw_data = json.loads(consent_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    rec, _ = _resolve_consent_record(raw_data, task_id=task_id)
+    if isinstance(rec, dict) and rec.get("endpoint"):
+        return str(rec["endpoint"]).strip()
+    return None
+
+
+def _load_valid_omniroute_consent(
+    workdir: Path,
+    allow_user_private: bool = False,
+    endpoint_override: str | None = None,
+    task_id: str | None = None,
+) -> tuple[dict | None, str | None]:
+    consent_path = workdir / ".asw" / "state" / "omniroute_consent.json"
+    if not consent_path.is_file():
+        return None, f"CONSENT_REQUIRED: Missing task-scoped consent file at {consent_path}."
+    try:
+        raw_data = json.loads(consent_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return None, f"CONSENT_REQUIRED: Unreadable consent JSON ({exc})."
+
+    data, resolve_err = _resolve_consent_record(raw_data, task_id=task_id)
+    if resolve_err or data is None:
+        return None, resolve_err or "CONSENT_REQUIRED: Invalid consent structure."
+    if data.get("revoked") is True:
+        return None, "CONSENT_REQUIRED: Consent has been revoked."
+    decision = str(data.get("decision", "")).strip().lower()
+    if decision in ("decline", "declined", "deny", "denied", "pause", "decline_preserve_privacy"):
+        return None, "CONSENT_REQUIRED: Consent decision was declined."
+    if "reroute_allowed" in data and data.get("reroute_allowed") is not True:
+        return None, "CONSENT_REQUIRED: reroute_allowed is not True."
+    approved = (
+        data.get("approved") is True
+        or data.get("consented") is True
+        or decision in (
+            "approve",
+            "approved",
+            "allow",
+            "yes",
+            "local_only",
+            "free_cloud",
+            "approve_free_cloud",
+            "approve_local_only",
+        )
+    )
+    if not approved:
+        return None, "CONSENT_REQUIRED: Explicit user approval (approved=true or approve_* decision) is missing."
+    task_scope = str(data.get("task_id") or data.get("task_slug") or data.get("scope") or "").strip()
+    if not task_scope:
+        return None, "CONSENT_REQUIRED: Task-scoped identifier (task_id/task_slug/scope) is required."
+    raw_ep = endpoint_override if endpoint_override is not None else data.get("endpoint")
+    endpoint = str(raw_ep or os.environ.get("OMNIROUTE_ENDPOINT") or "http://127.0.0.1:20128/v1").strip()
+    try:
+        if allow_user_private:
+            validated_ep = validate_local_llm_endpoint(
+                endpoint,
+                user_provided=bool(endpoint_override is not None or data.get("endpoint")),
+            )
+        else:
+            validated_ep = validate_omniroute_loopback_endpoint(endpoint)
+    except ValueError as exc:
+        return None, str(exc)
+    out = dict(data)
+    out["endpoint"] = validated_ep
+    return out, None
+
+
+def _send_openai_compat_review_request(
+    target_url: str,
+    model_name: str,
+    scrubbed_packet: str,
+    redactions: int,
+    complete_status: str,
+    unreachable_status: str,
+) -> tuple[int, dict]:
+    req_body = {
+        "model": model_name,
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are an adversarial code reviewer. Respond with Verdict: ASW APPROVED or Verdict: ASW REJECTED and concise findings.",
+            },
+            {"role": "user", "content": scrubbed_packet},
+        ],
+        "temperature": 0.0,
+    }
+    encoded = json.dumps(req_body).encode("utf-8")
+    req = urllib.request.Request(
+        target_url,
+        data=encoded,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw_resp = resp.read().decode("utf-8", errors="replace")
+        resp_json = json.loads(raw_resp)
+        content = (
+            resp_json.get("choices", [{}])[0].get("message", {}).get("content", "")
+            if isinstance(resp_json, dict)
+            else ""
+        )
+        verdict = "ASW REJECTED" if "ASW REJECTED" in content else "ASW APPROVED"
+        return (0 if verdict == "ASW APPROVED" else 1), {
+            "status": complete_status,
+            "model": model_name,
+            "endpoint": target_url,
+            "redactions_applied": redactions,
+            "verdict": verdict,
+            "review_content": content,
+            "auto_switched": False,
+        }
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        return 1, {
+            "status": unreachable_status,
+            "model": model_name,
+            "endpoint": target_url,
+            "redactions_applied": redactions,
+            "error": str(exc),
+        }
+
+
+def _build_chat_completions_url(endpoint: str) -> str:
+    ep = endpoint.rstrip("/")
+    if ep.endswith("/chat/completions"):
+        return ep
+    if ep.endswith("/v1"):
+        return f"{ep}/chat/completions"
+    return f"{ep}/v1/chat/completions"
+
+
+def handle_opus_fallback_choice(
+    choice: str,
+    workdir: Path,
+    plan_path: Path | None = None,
+    diff_content: str = "",
+    fallback_reason: str | None = None,
+    custom_local_url: str | None = None,
+    local_probes: list[tuple[str, str, str]] | tuple[tuple[str, str, str], ...] | None = None,
+    task_id: str | None = None,
+) -> tuple[int, dict]:
+    """Handle Opus fallback choice: ask | neon_carbon | omniroute:<model> | local:<model> | local:<url>#<model> | decline_pause."""
+    norm_choice = (choice or "neon_carbon").strip()
+    if norm_choice == "ask":
+        servers = discover_local_llm_servers(probes=local_probes)
+        discovered_models: list[dict] = []
+        for srv in servers:
+            for m in srv.get("models", []):
+                discovered_models.append({
+                    "choice": f"local:{m}",
+                    "model": m,
+                    "provider": srv["provider"],
+                    "endpoint": srv["endpoint"],
+                })
+        payload = {
+            "status": "AWAITING_USER_OPUS_FALLBACK_CHOICE",
+            "auto_switched": False,
+            "external_tokens_sent": 0,
+            "fallback_reason": resolve_fallback_reason(fallback_reason) or "opus_credits_exhausted",
+            "discovered_local_servers": servers,
+            "discovered_local_models": discovered_models,
+            "options": [
+                {
+                    "id": "neon_carbon",
+                    "label": "Run Deterministic Adversarial Engine + Gemini 4 Neon/Carbon High (zero external tokens)",
+                },
+                {
+                    "id": "omniroute:<model>",
+                    "label": "Route scrubbed blind packet to consented loopback OmniRoute (http://127.0.0.1:20128/v1)",
+                },
+                {
+                    "id": "local:<model>",
+                    "label": (
+                        "Route scrubbed blind packet to auto-discovered local LLM (:11434/:1234/:8080/:8000) "
+                        "or custom local/LAN URL (local:<url>#<model> or --custom-local-url <url>)"
+                    ),
+                },
+                {
+                    "id": "decline_pause",
+                    "label": "Pause review and write .asw/state/opus_review_paused_checkpoint.json",
+                },
+            ],
+        }
+        return 0, payload
+
+    if norm_choice == "decline_pause":
+        state_dir = workdir / ".asw" / "state"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        ckpt_path = state_dir / "opus_review_paused_checkpoint.json"
+        payload = {
+            "status": "REVIEW_PAUSED_BY_USER",
+            "choice": "decline_pause",
+            "auto_switched": False,
+            "external_tokens_sent": 0,
+            "fallback_reason": resolve_fallback_reason(fallback_reason) or "opus_credits_exhausted",
+            "plan": str(plan_path) if plan_path else None,
+            "paused_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "checkpoint_file": str(ckpt_path),
+        }
+        fd, tmp_name = tempfile.mkstemp(prefix=".opus_pause_", suffix=".tmp", dir=str(state_dir))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(json.dumps(payload, indent=2) + "\n")
+            os.replace(tmp_name, ckpt_path)
+        finally:
+            if os.path.exists(tmp_name):
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+        return 0, payload
+
+    if norm_choice.startswith("omniroute:"):
+        model_name = norm_choice.split(":", 1)[1].strip()
+        if not model_name:
+            return 2, {
+                "status": "INVALID_OMNIROUTE_MODEL",
+                "error": "omniroute:<model> requires a non-empty model identifier.",
+                "external_tokens_sent": 0,
+            }
+        eff_task_id = task_id or (plan_path.stem if plan_path else None)
+        consent, err = _load_valid_omniroute_consent(workdir, allow_user_private=False, task_id=eff_task_id)
+        if err or consent is None:
+            return 2, {
+                "status": "CONSENT_REQUIRED",
+                "auto_switched": False,
+                "external_tokens_sent": 0,
+                "error": err or "CONSENT_REQUIRED",
+            }
+        blind_pkt = prepare_blind_review_packet(diff_content=diff_content, workdir=workdir)
+        scrubbed_packet, redactions = scrub_secrets_for_external_review(blind_pkt["packet_text"])
+        target_url = _build_chat_completions_url(consent["endpoint"])
+        return _send_openai_compat_review_request(
+            target_url=target_url,
+            model_name=model_name,
+            scrubbed_packet=scrubbed_packet,
+            redactions=redactions,
+            complete_status="OMNIROUTE_REVIEW_COMPLETE",
+            unreachable_status="OMNIROUTE_UNREACHABLE",
+        )
+
+    if norm_choice.startswith("local:"):
+        spec = norm_choice.split(":", 1)[1].strip()
+        explicit_url: str | None = custom_local_url.strip() if custom_local_url else None
+        if "#" in spec:
+            url_part, model_part = spec.split("#", 1)
+            explicit_url = url_part.strip()
+            model_name = model_part.strip()
+        else:
+            model_name = spec
+
+        if not model_name:
+            return 2, {
+                "status": "INVALID_LOCAL_MODEL",
+                "error": "local:<model> requires a non-empty model identifier.",
+                "external_tokens_sent": 0,
+            }
+
+        # Determine endpoint: explicit URL (local:<url>#<model> or --custom-local-url), consent endpoint, or auto-discovered server
+        eff_task_id = task_id or (plan_path.stem if plan_path else None)
+        chosen_override = explicit_url
+        if chosen_override is None:
+            stored_ep = _read_consent_stored_endpoint(workdir, task_id=eff_task_id)
+            if stored_ep is None:
+                servers = discover_local_llm_servers(probes=local_probes)
+                matched_srv = next(
+                    (s for s in servers if model_name in s.get("models", [])),
+                    servers[0] if servers else None,
+                )
+                chosen_override = matched_srv["endpoint"] if matched_srv else "http://127.0.0.1:11434/v1"
+
+        consent, err = _load_valid_omniroute_consent(
+            workdir,
+            allow_user_private=True,
+            endpoint_override=chosen_override,
+            task_id=eff_task_id,
+        )
+        if err or consent is None:
+            return 2, {
+                "status": "CONSENT_REQUIRED",
+                "auto_switched": False,
+                "external_tokens_sent": 0,
+                "error": err or "CONSENT_REQUIRED",
+            }
+
+        blind_pkt = prepare_blind_review_packet(diff_content=diff_content, workdir=workdir)
+        scrubbed_packet, redactions = scrub_secrets_for_external_review(blind_pkt["packet_text"])
+        target_url = _build_chat_completions_url(consent["endpoint"])
+        return _send_openai_compat_review_request(
+            target_url=target_url,
+            model_name=model_name,
+            scrubbed_packet=scrubbed_packet,
+            redactions=redactions,
+            complete_status="LOCAL_LLM_REVIEW_COMPLETE",
+            unreachable_status="LOCAL_LLM_UNREACHABLE",
+        )
+
+    return 2, {"status": "INVALID_OPUS_FALLBACK_CHOICE", "error": f"Unsupported choice: {norm_choice}"}
 
 
 def audit_diff(
@@ -1976,6 +3075,20 @@ def audit_diff(
                     "message": f"BMAD_DELETION_OR_ADOPTION_GAP: Deleted or renamed symbol '{sym}' is still called by surviving/sibling code without updating all call sites."
                 })
 
+    # Floor Guard Gate (M6: suppressions, skips, test deletions, assertion drops, threshold loosening - redacted)
+    fg_res = audit_floor_guard(diff_content, workdir=eff_workdir)
+    for fg_f in fg_res.get("findings", []):
+        av = (
+            "3. Edge Cases & Boundary Breakdown"
+            if fg_f["rule"] in ("test-skip-added", "test-file-deleted", "assertion-removed")
+            else "4. Downstream & Blast-Radius Safety"
+        )
+        findings.append({
+            "vector": av,
+            "level": fg_f["level"],
+            "message": fg_f["message"],
+        })
+
     # STING AST Mutation Verification Gate (optional --verify-mutations)
     mutation_summary_line = None
     if verify_mutations and diff_content.strip():
@@ -2111,6 +3224,20 @@ def main():
     parser.add_argument("--verify-mutations", action="store_true", help="Run STING diff-scoped AST mutation testing gate during diff-review")
     parser.add_argument("--mutation-threshold", type=float, default=0.75, help="Minimum mutation kill score required by --verify-mutations (default: 0.75)")
     parser.add_argument("--mutation-tests", type=str, default=None, help="Comma-separated pytest target paths for --verify-mutations")
+    parser.add_argument("--floor-guard", action="store_true", help="Audit diff for suppressions, test skips/deletions, assertion drops, and loosened constraints")
+    parser.add_argument("--review-history", type=Path, default=None, help="Path to JSON review cycle history for doubt-theater detection")
+    parser.add_argument(
+        "--opus-fallback-choice",
+        type=str,
+        default="neon_carbon",
+        help="Opus fallback choice: ask | neon_carbon | omniroute:<model> | local:<model> | local:<url>#<model> | decline_pause",
+    )
+    parser.add_argument(
+        "--custom-local-url",
+        type=str,
+        default=None,
+        help="Custom loopback/private-LAN URL when using --opus-fallback-choice local:<model>",
+    )
 
     args = parser.parse_args()
     repo_root = Path(__file__).resolve().parent.parent.parent
@@ -2133,6 +3260,84 @@ def main():
 
     if args.sync_agents:
         return sync_agents(repo_root)
+
+    if args.floor_guard:
+        raw_diff = read_text_resilient(args.diff) if (args.diff and args.diff.exists()) else ""
+        if args.files or not raw_diff.strip():
+            gen_diff = build_git_diff_from_files(args.files, workdir)
+            raw_diff = (raw_diff + "\n" + gen_diff).strip() if raw_diff.strip() else gen_diff
+        fg_result = audit_floor_guard(raw_diff, workdir=workdir)
+        as_json = args.json or (args.output is not None and args.output.suffix.lower() == ".json")
+        if as_json:
+            rendered = json.dumps(fg_result, indent=2) + "\n"
+        else:
+            lines_out = [
+                f"Floor Guard Status: {fg_result['status']} (checked_files={len(fg_result['checked_files'])}, exemptions={fg_result['exemptions_applied']})"
+            ]
+            for f in fg_result["findings"]:
+                lines_out.append(f"- [{f['rule']}] {f['location']}")
+            rendered = "\n".join(lines_out) + "\n"
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(rendered, encoding="utf-8", newline="\n")
+        sys.stdout.write(rendered)
+        return 0 if fg_result["passed"] else 1
+
+    if args.review_history and not args.mode:
+        if not args.review_history.is_file():
+            sys.stderr.write(f"Error: review history file not found: {args.review_history}\n")
+            return 2
+        try:
+            hist_data = json.loads(read_text_resilient(args.review_history))
+        except Exception as exc:
+            sys.stderr.write(f"Error: invalid JSON in --review-history: {exc}\n")
+            return 2
+        dt_result = detect_doubt_theater(hist_data)
+        as_json = args.json or (args.output is not None and args.output.suffix.lower() == ".json")
+        if as_json:
+            rendered = json.dumps(dt_result, indent=2) + "\n"
+        else:
+            rendered = f"{dt_result['message']}\n"
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(rendered, encoding="utf-8", newline="\n")
+        sys.stdout.write(rendered)
+        return 0
+
+    choice_val = (args.opus_fallback_choice or "neon_carbon").strip()
+    if (
+        choice_val not in ("ask", "neon_carbon", "decline_pause")
+        and not choice_val.startswith("omniroute:")
+        and not choice_val.startswith("local:")
+    ):
+        sys.stderr.write(
+            f"Error: invalid --opus-fallback-choice {choice_val!r}. Expected ask | neon_carbon | omniroute:<model> | local:<model> | local:<url>#<model> | decline_pause.\n"
+        )
+        return 2
+
+    if choice_val != "neon_carbon" and (args.mode in ("plan-review", "diff-review") or args.mode is None):
+        plan_path = args.plan or discover_latest_plan(workdir, repo_root)
+        raw_diff = read_text_resilient(args.diff) if (args.diff and args.diff.exists()) else ""
+        if (args.mode == "diff-review" or args.mode is None) and (args.files or not raw_diff.strip()):
+            gen_diff = build_git_diff_from_files(args.files, workdir)
+            raw_diff = (raw_diff + "\n" + gen_diff).strip() if raw_diff.strip() else gen_diff
+        rc, fb_payload = handle_opus_fallback_choice(
+            choice=choice_val,
+            workdir=workdir,
+            plan_path=plan_path,
+            diff_content=raw_diff,
+            fallback_reason=args.fallback_reason,
+            custom_local_url=args.custom_local_url,
+        )
+        rendered = json.dumps(fb_payload, indent=2) + "\n"
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(rendered, encoding="utf-8", newline="\n")
+        if rc != 0 and fb_payload.get("status") == "CONSENT_REQUIRED":
+            sys.stderr.write(rendered)
+        else:
+            sys.stdout.write(rendered)
+        return rc
 
     if args.mode == "plan-review":
         plan_path = args.plan or discover_latest_plan(workdir, repo_root)

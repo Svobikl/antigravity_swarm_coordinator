@@ -88,11 +88,12 @@ def save_decision_config(updates: dict[str, object], target_path: Path | None = 
     cfg.update(updates)
     dest = target_path or get_decision_config_path()
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    rendered = json.dumps(cfg, indent=2) + "\n"
+    dest.write_text(rendered, encoding="utf-8", newline="\n")
     gemini_cfg = Path.home() / ".gemini" / "decision_config.json"
     if dest != gemini_cfg and gemini_cfg.parent.is_dir():
         try:
-            gemini_cfg.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            gemini_cfg.write_text(rendered, encoding="utf-8", newline="\n")
         except Exception:
             pass
     return dest
@@ -242,6 +243,7 @@ LEGACY_SKILL_CATALOG_KEYWORDS: dict[str, list[str]] = {
         "endpoint", "third-party", "external api", "library docs",
         "api docs", "api", "sdk", "aws",
     ],
+    "omniroute": ["omniroute", "free model", "free models", "subscription exhausted", "quota fallback", "došla subscription", "free modely", "vyčerpaná kvóta", "20128"],
 }
 
 CORE_SKILL_CATALOG_KEYWORDS: dict[str, list[str]] = {
@@ -283,6 +285,7 @@ CORE_SKILL_CATALOG_KEYWORDS: dict[str, list[str]] = {
     "polars": ["polars", "lazyframe", "parquet", "scan_parquet", "pl.dataframe", "dataframe", "dataframes"],
     "pptx-official": ["pptx", "powerpoint", "powerpointu", "pitch deck", "slide deck", "slide", "slides", "prezentace", "prezentaci", "slidy", "slidů"],
     "gdpr-data-handling": ["gdpr", "pii", "anonymization", "anonymize", "anonymizaci", "anonymizace", "osobní údaje", "osobních údajů", "data retention", "dsr", "subject access", "consent", "privacy", "soukromí", "ochrana dat"],
+    "omniroute": ["omniroute", "free model", "free models", "subscription exhausted", "quota fallback", "došla subscription", "free modely", "vyčerpaná kvóta", "20128"],
 }
 
 SKILL_NEGATIVE_EXAMPLES: dict[str, dict[str, list[str]]] = {
@@ -386,6 +389,17 @@ SKILL_NEGATIVE_EXAMPLES: dict[str, dict[str, list[str]]] = {
         "strong_anchors": ["gdpr", "pii", "anonymization", "anonymize", "anonymizaci", "anonymizace", "osobní údaje", "osobních údajů", "data retention", "dsr", "subject access"],
         "negative_terms": ["private repo", "private key", "private method"],
         "ambiguous_only_suppress": ["consent", "privacy"],
+    },
+    "omniroute": {
+        "strong_anchors": [
+            "omniroute", "free model", "free models", "subscription exhausted",
+            "quota fallback", "došla subscription", "free modely", "vyčerpaná kvóta", "20128",
+        ],
+        "negative_terms": [
+            "subscription management", "billing", "stripe", "invoice", "freemium",
+            "free tier pricing", "free memory", "memory leak", "free()",
+        ],
+        "ambiguous_only_suppress": ["quota", "subscription"],
     },
 }
 

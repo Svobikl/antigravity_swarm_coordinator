@@ -7,5 +7,6 @@
   "flush_denormal": true,
   "preferred_checkpoint": "multilingual",
   "compact_question_schema": true,
-  "use_local_snapshot_fastload": true
+  "use_local_snapshot_fastload": true,
+  "reuse_map_enabled": true
 }

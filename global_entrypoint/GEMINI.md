@@ -102,6 +102,9 @@ Do not preload every skill. The installed catalog is a searchable on-disk refere
   - **Context-Free Subagent Handoff (`## Code Map`) & Re-Engagement:** Pass implementation subagents only `{plan_file}` with its `## Code Map` (zero conversation bloat) and reuse the subagent ID for `patch` fixes.
   - **5 Orthogonal Review Lenses & 4-Route Cascading Triage (`## Review Triage Log`):** Evaluate diffs across `blind-hunter` ($\min(\lfloor\sqrt{\text{kB}} + 1\rfloor, 10)$ finding floor), `edge-case-hunter` (`deletion-check` + `claims-check`), `verification-gap` (caller hop trace + `missing-adoption` check), `intent-alignment`, and `opus-cross-family`, routing every verified finding in `## Review Triage Log` to `[intent_gap]`, `[bad_plan]` (with `KEEP` extraction and `## Plan Change Log`), `[patch]`, or `[defer]`.
   - **Architecture Spine (`bmad_lint_spine.py`) & Append-Only Working Memory (`bmad_memlog.py`):** Validate `AD-n` (`Binds / Prevents / Rule`) and version-pinned `## Stack` tables via `python .antigravity/scripts/bmad_lint_spine.py`, and track working memory in `.memlog.md` via `python .antigravity/scripts/bmad_memlog.py`.
+- **OmniRoute (#202) Consent-Gated Loopback Fallback & 3-Way Opus Choice:**
+  - Never auto-switch models silently on quota exhaustion (`429`, `RESOURCE_EXHAUSTED`, `insufficient_quota`); enforce `omniroute_guard.py` loopback-only (`127.0.0.1:20128/v1`, banning `mitm`, `wreq-js`, `CORS_ORIGIN=*`, `omniroute.online`, `*.trycloudflare.com`) and per-task user consent in `.asw/state/omniroute_consent.json` (`decline_preserve_privacy` / `approve_local_only` / `approve_free_cloud`).
+  - On `Claude Opus 5.5` quota exhaustion, offer the 3-way choice: `neon_carbon` *(Recommended default)*, secret-redacted `omniroute:<model>`, or `decline_pause`.
 
 ---
 

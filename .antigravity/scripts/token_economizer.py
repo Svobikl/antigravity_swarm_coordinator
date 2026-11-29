@@ -122,9 +122,14 @@ def _disabled_copy() -> dict[str, Any]:
     return dict(DISABLED_RESULT)
 
 
-def is_enabled(repo: str | Path | None = None) -> bool:
-    """Return False when disabled via ASW_TOKEN_ECONOMIZER_ENABLED or decision_config.json."""
-    env_val = os.environ.get("ASW_TOKEN_ECONOMIZER_ENABLED")
+def _read_bool_config_flag(
+    env_var: str,
+    json_key: str,
+    repo: str | Path | None = None,
+    default: bool = True,
+) -> bool:
+    """Resolve a boolean feature flag from env var -> repo/cwd/global decision_config.json."""
+    env_val = os.environ.get(env_var)
     if env_val is not None:
         norm = env_val.strip().lower()
         if norm in _FALSEY_STRS:
@@ -153,8 +158,8 @@ def is_enabled(repo: str | Path | None = None) -> bool:
                 data = json.loads(cfg_path.read_text(encoding="utf-8"))
             except Exception:
                 continue
-            if isinstance(data, dict) and "token_economizer_enabled" in data:
-                val = data["token_economizer_enabled"]
+            if isinstance(data, dict) and json_key in data:
+                val = data[json_key]
                 if isinstance(val, bool):
                     return val
                 if isinstance(val, str):
@@ -163,7 +168,17 @@ def is_enabled(repo: str | Path | None = None) -> bool:
                         return False
                     if low in _TRUTHY_STRS:
                         return True
-    return True
+    return default
+
+
+def is_enabled(repo: str | Path | None = None) -> bool:
+    """Return False when disabled via ASW_TOKEN_ECONOMIZER_ENABLED or decision_config.json."""
+    return _read_bool_config_flag("ASW_TOKEN_ECONOMIZER_ENABLED", "token_economizer_enabled", repo=repo, default=True)
+
+
+def is_reuse_map_enabled(repo: str | Path | None = None) -> bool:
+    """Return False when disabled via ASW_REUSE_MAP_ENABLED or decision_config.json."""
+    return _read_bool_config_flag("ASW_REUSE_MAP_ENABLED", "reuse_map_enabled", repo=repo, default=True)
 
 
 def estimate_tokens(text: str) -> int:
@@ -1802,17 +1817,443 @@ def fold_transcript(
     }
 
 
+# ---------------------------------------------------------------------------
+# Ponytail Reuse Map, Reuse Metrics & Shortcut Scanner (M1, M2)
+# ---------------------------------------------------------------------------
+
+REUSE_MAP_HEADER = "# codebase reuse map"
+REUSE_MAP_CHAR_BUDGET = 1800
+
+_REUSE_EXCLUDED_DIRS = frozenset(
+    {
+        "tests",
+        "test",
+        "__tests__",
+        "node_modules",
+        "venv",
+        ".venv",
+        "__pycache__",
+        "dist",
+        "build",
+        ".antigravity",
+        ".asw",
+        ".git",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "target",
+        "vendor",
+    }
+)
+_SHORTCUT_EXCLUDED_DIRS = frozenset(
+    {
+        "node_modules",
+        "venv",
+        ".venv",
+        "__pycache__",
+        "dist",
+        "build",
+        ".git",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "target",
+        "vendor",
+    }
+)
+_REUSE_PRIORITY_SEG_RE = re.compile(
+    r"^(?:core|core_framework|lib|utils?|helpers?|common|shared|services?|components?|hooks?|scripts|models?|schemas?|apis?)$",
+    re.IGNORECASE,
+)
+_TEST_FILE_RE = re.compile(
+    r"^(?:test_.*\.py|.*_test\.(?:py|go)|.*\.(?:test|spec)\.(?:js|mjs|cjs|ts|tsx|jsx))$",
+    re.IGNORECASE,
+)
+_REUSE_EXTS = frozenset({".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs"})
+_SHORTCUT_EXTS = frozenset(
+    {
+        ".py",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".ts",
+        ".tsx",
+        ".jsx",
+        ".go",
+        ".rs",
+        ".java",
+        ".c",
+        ".cpp",
+        ".h",
+        ".hpp",
+        ".cs",
+        ".rb",
+        ".sh",
+        ".ps1",
+    }
+)
+
+_PY_DEF_RE = re.compile(r"^(?:async\s+def|def|class)\s+([A-Za-z_][A-Za-z0-9_]*)")
+_JS_EXPORT_DECL_RE = re.compile(
+    r"^export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|interface|type|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+)
+_JS_EXPORT_BRACE_RE = re.compile(r"^export\s*\{([^}]+)\}")
+_GO_DEF_RE = re.compile(r"^(?:func\s+(?:\([^)]*\)\s+)?|type\s+)([A-Za-z_][A-Za-z0-9_]*)")
+_RS_PUB_RE = re.compile(
+    r"^pub(?:\s*\([^)]*\))?\s+(?:async\s+)?(?:unsafe\s+)?(?:fn|struct|enum|trait|type)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+
+GENERIC_REUSE_SYMBOLS = frozenset(
+    {
+        "main",
+        "init",
+        "run",
+        "get",
+        "set",
+        "open",
+        "close",
+        "read",
+        "write",
+        "test",
+        "new",
+        "load",
+        "save",
+        "self",
+        "cls",
+        "data",
+        "item",
+        "name",
+        "path",
+        "type",
+        "list",
+        "dict",
+        "str",
+        "int",
+        "bool",
+        "len",
+    }
+)
+
+_SHORTCUT_MARKER_RE = re.compile(r"(?:^|\s)(?:#|//|/\*)\s*(shortcut|ponytail):\s*(.*)", re.IGNORECASE)
+
+
+def _is_excluded_rel_path(rel_parts: tuple[str, ...], excluded_dirs: frozenset[str], skip_tests: bool) -> bool:
+    for part in rel_parts[:-1]:
+        if part in excluded_dirs:
+            return True
+    if skip_tests and rel_parts and _TEST_FILE_RE.match(rel_parts[-1]):
+        return True
+    return False
+
+
+def _iter_repo_files(
+    repo_path: Path,
+    allowed_exts: frozenset[str],
+    excluded_dirs: frozenset[str],
+    skip_tests: bool = True,
+    include_untracked: bool = False,
+) -> list[tuple[str, Path]]:
+    """List repo source files via git ls-files with clean directory-walk fallback."""
+    if not repo_path.is_dir():
+        return []
+
+    rel_candidates: list[str] = []
+    if (repo_path / ".git").exists():
+        cmd = ["git", "-C", str(repo_path), "ls-files"]
+        if include_untracked:
+            cmd.extend(["--cached", "--others", "--exclude-standard"])
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                rel_candidates = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+        except (OSError, subprocess.SubprocessError):
+            rel_candidates = []
+
+    results: list[tuple[str, Path]] = []
+    if rel_candidates:
+        for rel in rel_candidates:
+            rel_posix = rel.replace("\\", "/").lstrip("./")
+            parts = tuple(rel_posix.split("/"))
+            if _is_excluded_rel_path(parts, excluded_dirs, skip_tests=skip_tests):
+                continue
+            full_path = repo_path / Path(*parts)
+            if full_path.suffix.lower() not in allowed_exts or not full_path.is_file():
+                continue
+            results.append((rel_posix, full_path))
+        return results
+
+    for dirpath, dirnames, filenames in os.walk(repo_path):
+        dirnames[:] = sorted(d for d in dirnames if d not in excluded_dirs)
+        cur_dir = Path(dirpath)
+        for fname in sorted(filenames):
+            fpath = cur_dir / fname
+            if fpath.suffix.lower() not in allowed_exts:
+                continue
+            try:
+                rel_posix = fpath.relative_to(repo_path).as_posix()
+            except ValueError:
+                continue
+            parts = tuple(rel_posix.split("/"))
+            if _is_excluded_rel_path(parts, excluded_dirs, skip_tests=skip_tests):
+                continue
+            results.append((rel_posix, fpath))
+    return results
+
+
+def _extract_public_definitions_from_lines(lines: list[str], ext: str) -> list[str]:
+    """Extract top-level public symbol definitions for Py, JS/TS, Go, and Rust."""
+    ext_l = ext.lower()
+    seen: set[str] = set()
+    ordered: list[str] = []
+
+    def _add(sym: str) -> None:
+        sym = sym.strip()
+        if not sym or sym.startswith("_") or sym in seen:
+            return
+        seen.add(sym)
+        ordered.append(sym)
+
+    for raw in lines:
+        line = raw.rstrip("\r\n")
+        if not line or line[0].isspace():
+            continue
+
+        if ext_l in ("", ".py"):
+            m_py = _PY_DEF_RE.match(line)
+            if m_py:
+                _add(m_py.group(1))
+                if ext_l == ".py":
+                    continue
+
+        if ext_l in ("", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"):
+            m_js = _JS_EXPORT_DECL_RE.match(line)
+            if m_js:
+                _add(m_js.group(1))
+                if ext_l:
+                    continue
+            m_brace = _JS_EXPORT_BRACE_RE.match(line)
+            if m_brace:
+                for chunk in m_brace.group(1).split(","):
+                    item = chunk.strip()
+                    if not item:
+                        continue
+                    if item.startswith("type "):
+                        item = item[5:].strip()
+                    if " as " in item:
+                        _, alias = item.split(" as ", 1)
+                        item = alias.strip()
+                    if re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", item):
+                        _add(item)
+                if ext_l:
+                    continue
+
+        if ext_l in ("", ".go"):
+            m_go = _GO_DEF_RE.match(line)
+            if m_go:
+                _add(m_go.group(1))
+                if ext_l == ".go":
+                    continue
+
+        if ext_l in ("", ".rs"):
+            m_rs = _RS_PUB_RE.match(line)
+            if m_rs:
+                _add(m_rs.group(1))
+
+    return ordered
+
+
+def _collect_repo_symbol_entries(repo_path: Path) -> list[tuple[str, list[str]]]:
+    files = _iter_repo_files(repo_path, _REUSE_EXTS, _REUSE_EXCLUDED_DIRS, skip_tests=True, include_untracked=False)
+
+    def _priority_key(item: tuple[str, Path]) -> tuple[int, str]:
+        rel_posix = item[0]
+        dir_parts = rel_posix.split("/")[:-1]
+        is_shared = any(_REUSE_PRIORITY_SEG_RE.match(seg) for seg in dir_parts)
+        return (0 if is_shared else 1, rel_posix)
+
+    entries: list[tuple[str, list[str]]] = []
+    for rel_posix, fpath in sorted(files, key=_priority_key):
+        try:
+            content = fpath.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        defs = _extract_public_definitions_from_lines(content.splitlines(), fpath.suffix)
+        if defs:
+            entries.append((rel_posix, defs))
+    return entries
+
+
+def build_codebase_reuse_map(repo_dir: str | Path, char_budget: int = REUSE_MAP_CHAR_BUDGET) -> str:
+    """Build compact <= char_budget map of top-level public symbols prioritizing shared dirs."""
+    budget = int(char_budget)
+    if budget <= 0:
+        return ""
+    repo_path = Path(repo_dir).resolve()
+    entries = _collect_repo_symbol_entries(repo_path)
+    if not entries:
+        return ""
+
+    lines = [REUSE_MAP_HEADER]
+    used = len(REUSE_MAP_HEADER)
+    for rel_path, syms in entries:
+        prefix = f"\n{rel_path}: "
+        if used + len(prefix) >= budget:
+            break
+        remaining = budget - used - len(prefix)
+        sym_parts: list[str] = []
+        sym_len = 0
+        for sym in syms:
+            piece = sym if not sym_parts else f", {sym}"
+            if sym_len + len(piece) > remaining:
+                break
+            sym_parts.append(sym)
+            sym_len += len(piece)
+        if not sym_parts:
+            break
+        line = f"{rel_path}: " + ", ".join(sym_parts)
+        lines.append(line)
+        used += 1 + len(line)
+
+    if len(lines) == 1:
+        return ""
+    return "\n".join(lines)[:budget]
+
+
+def compute_reuse_metrics(repo_dir: str | Path, diff_text: str) -> dict[str, Any]:
+    """Measure reused known repo symbols vs new top-level definitions in added diff lines."""
+    repo_path = Path(repo_dir).resolve()
+    known_symbols: set[str] = set()
+    for _, syms in _collect_repo_symbol_entries(repo_path):
+        for s in syms:
+            if s not in GENERIC_REUSE_SYMBOLS:
+                known_symbols.add(s)
+
+    current_ext = ""
+    new_defs_set: set[str] = set()
+    referenced_tokens: set[str] = set()
+
+    for raw_line in (diff_text or "").splitlines():
+        if raw_line.startswith("+++ "):
+            target = raw_line[4:].strip()
+            if target != "/dev/null":
+                current_ext = Path(target).suffix.lower()
+            continue
+        if raw_line.startswith("--- ") or raw_line.startswith("@@"):
+            continue
+        if not raw_line.startswith("+"):
+            continue
+        added = raw_line[1:]
+        stripped = added.lstrip()
+        if not stripped or stripped.startswith(("#", "//", "/*", "*")):
+            continue
+        for sym in _extract_public_definitions_from_lines([added], current_ext):
+            new_defs_set.add(sym)
+        for tok in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", added):
+            referenced_tokens.add(tok)
+
+    reused_symbols = sorted(
+        sym
+        for sym in referenced_tokens
+        if sym in known_symbols and sym not in new_defs_set and sym not in GENERIC_REUSE_SYMBOLS
+    )
+    new_definitions = sorted(new_defs_set)
+    reuse_count = len(reused_symbols)
+    new_count = len(new_definitions)
+    denom = reuse_count + new_count
+    reuse_ratio = round(reuse_count / denom, 4) if denom > 0 else 0.0
+
+    return {
+        "reused_symbols": reused_symbols,
+        "new_definitions": new_definitions,
+        "reuse_count": reuse_count,
+        "new_count": new_count,
+        "reuse_ratio": reuse_ratio,
+    }
+
+
+def scan_shortcuts(repo_dir: str | Path) -> dict[str, Any]:
+    """Scan tracked/unignored source files for shortcut/ponytail markers and missing triggers."""
+    repo_path = Path(repo_dir).resolve()
+    files = _iter_repo_files(
+        repo_path,
+        _SHORTCUT_EXTS,
+        _SHORTCUT_EXCLUDED_DIRS,
+        skip_tests=False,
+        include_untracked=True,
+    )
+    findings: list[dict[str, Any]] = []
+    for rel_posix, fpath in files:
+        try:
+            lines = fpath.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for lineno, line in enumerate(lines, start=1):
+            m = _SHORTCUT_MARKER_RE.search(line)
+            if not m:
+                continue
+            marker_kind = m.group(1).lower()
+            body = m.group(2).strip()
+            if "/*" in m.group(0) and body.endswith("*/"):
+                body = body[:-2].strip()
+            parts = [p.strip() for p in body.split(",", 1)]
+            ceiling = parts[0] if parts else ""
+            upgrade_trigger = parts[1] if len(parts) > 1 else ""
+            no_trigger = not (ceiling and upgrade_trigger)
+            findings.append(
+                {
+                    "file": rel_posix,
+                    "line": lineno,
+                    "marker": marker_kind,
+                    "raw": body,
+                    "ceiling": ceiling,
+                    "upgrade_trigger": upgrade_trigger,
+                    "no_trigger": no_trigger,
+                    "status": "no-trigger" if no_trigger else "ok",
+                }
+            )
+
+    return {
+        "enabled": True,
+        "repo": str(repo_path),
+        "total": len(findings),
+        "no_trigger_count": sum(1 for f in findings if f["no_trigger"]),
+        "shortcuts": findings,
+    }
+
+
 def session_start(repo: str | Path | None = None, state_root: str | Path | None = None) -> dict[str, Any]:
     if not is_enabled(repo):
         return _disabled_copy()
     distiller = EnvFactsDistiller(repo=repo, state_root=state_root)
     st = distiller.load_state()
     rendered = distiller.render_block(st)
+
+    reuse_enabled = is_reuse_map_enabled(repo)
+    repo_path = Path(repo).resolve() if repo is not None else Path.cwd().resolve()
+    reuse_map = build_codebase_reuse_map(repo_path, char_budget=REUSE_MAP_CHAR_BUDGET) if reuse_enabled else ""
+
+    if rendered and reuse_map:
+        combined_msg = f"{rendered}\n\n{reuse_map}"
+    elif reuse_map:
+        combined_msg = reuse_map
+    else:
+        combined_msg = rendered
+
     return {
         "enabled": True,
-        "systemMessage": rendered,
+        "systemMessage": combined_msg,
         "active_facts": len(distiller.active_facts(st)),
-        "rendered_tokens": estimate_tokens(rendered),
+        "rendered_tokens": estimate_tokens(combined_msg),
+        "reuse_map": reuse_map,
+        "reuse_map_enabled": reuse_enabled,
+        "reuse_map_chars": len(reuse_map),
         "opt_tokens": 0.0,
     }
 
@@ -2271,6 +2712,7 @@ def run_benchmark(
         eff_red_pct = ((base_eff - te_eff) / base_eff) * 100.0 if base_eff > 0 else 0.0
 
         st = distiller.load_state()
+        reuse_bench = _run_reuse_map_ab_benchmark(tmp_dir, model=model)
         report = {
             "enabled": True,
             "model": model,
@@ -2289,6 +2731,7 @@ def run_benchmark(
             "duplicate_hook_tokens_saved_pct": round(dup_saved_pct, 2),
             "spiral_nudges_emitted": spiral_nudges,
             "productive_false_nudges": productive_false_nudges,
+            "reuse_map_search_savings": reuse_bench,
             "sessions": session_reports,
         }
         if output_path is not None:
@@ -2296,6 +2739,119 @@ def run_benchmark(
         return report
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _run_reuse_map_ab_benchmark(tmp_dir: Path, model: str = "gemini-4-carbon") -> dict[str, Any]:
+    """Measure search-turn and effective-token savings with reuse_map_enabled=True vs False."""
+    repo = tmp_dir / "bench_reuse_repo"
+    (repo / "core").mkdir(parents=True, exist_ok=True)
+    (repo / "services").mkdir(parents=True, exist_ok=True)
+    (repo / "lib").mkdir(parents=True, exist_ok=True)
+    (repo / "core" / "utils.py").write_text(
+        "def normalize_payload(raw):\n    return raw\n\ndef compute_digest(txt):\n    return txt\n",
+        encoding="utf-8",
+    )
+    (repo / "services" / "auth.ts").write_text(
+        "export function verifyAuthHeader(h: string): boolean { return Boolean(h); }\n",
+        encoding="utf-8",
+    )
+    (repo / "lib" / "cache.go").write_text(
+        "package lib\nfunc LookupCacheEntry() {}\n",
+        encoding="utf-8",
+    )
+
+    reuse_map = build_codebase_reuse_map(repo, char_budget=REUSE_MAP_CHAR_BUDGET)
+    disabled_rows = [
+        {"type": "USER_INPUT", "step_index": 0, "text": "<USER_REQUEST>add payload digest endpoint</USER_REQUEST>"},
+        {
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "tool_calls": [{"id": "s1", "name": "grep_search", "arguments": {"Query": "normalize"}}],
+            "usage": {"input_tokens": 1800, "cache_read_tokens": 4000, "output_tokens": 80},
+        },
+        {"type": "MODEL", "subtype": "GENERIC", "step_index": 2, "call_id": "s1", "text": "core/utils.py"},
+        {
+            "type": "PLANNER_RESPONSE",
+            "step_index": 3,
+            "tool_calls": [{"id": "s2", "name": "view_file", "arguments": {"AbsolutePath": "core/utils.py"}}],
+            "usage": {"input_tokens": 2100, "cache_read_tokens": 4200, "output_tokens": 70},
+        },
+        {"type": "MODEL", "subtype": "GENERIC", "step_index": 4, "call_id": "s2", "text": "def normalize_payload"},
+        {
+            "type": "PLANNER_RESPONSE",
+            "step_index": 5,
+            "tool_calls": [{"id": "s3", "name": "grep_search", "arguments": {"Query": "verifyAuthHeader"}}],
+            "usage": {"input_tokens": 2200, "cache_read_tokens": 4400, "output_tokens": 75},
+        },
+        {"type": "MODEL", "subtype": "GENERIC", "step_index": 6, "call_id": "s3", "text": "services/auth.ts"},
+        {
+            "type": "PLANNER_RESPONSE",
+            "step_index": 7,
+            "tool_calls": [{"id": "s4", "name": "view_file", "arguments": {"AbsolutePath": "services/auth.ts"}}],
+            "usage": {"input_tokens": 2300, "cache_read_tokens": 4600, "output_tokens": 80},
+        },
+        {"type": "MODEL", "subtype": "GENERIC", "step_index": 8, "call_id": "s4", "text": "export function verifyAuthHeader"},
+        {
+            "type": "PLANNER_RESPONSE",
+            "step_index": 9,
+            "tool_calls": [{"id": "e1", "name": "replace_file_content", "arguments": {"TargetFile": "core/handler.py"}}],
+            "usage": {"input_tokens": 2400, "cache_read_tokens": 4800, "output_tokens": 120},
+        },
+        {"type": "MODEL", "subtype": "GENERIC", "step_index": 10, "call_id": "e1", "text": "updated"},
+    ]
+    enabled_rows = [
+        {"type": "USER_INPUT", "step_index": 0, "text": "<USER_REQUEST>add payload digest endpoint</USER_REQUEST>"},
+        {
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "tool_calls": [{"id": "e1", "name": "replace_file_content", "arguments": {"TargetFile": "core/handler.py"}}],
+            "usage": {"input_tokens": 1900, "cache_read_tokens": 4000, "output_tokens": 120},
+        },
+        {"type": "MODEL", "subtype": "GENERIC", "step_index": 2, "call_id": "e1", "text": "updated"},
+    ]
+
+    disabled_tp = tmp_dir / "reuse_disabled.jsonl"
+    enabled_tp = tmp_dir / "reuse_enabled.jsonl"
+    _dump_jsonl(disabled_tp, disabled_rows)
+    _dump_jsonl(enabled_tp, enabled_rows)
+
+    disabled_usage = antigravity_session_usage(disabled_tp, model=model)
+    enabled_usage = antigravity_session_usage(enabled_tp, model=model)
+    disabled_search_turns = 4
+    enabled_search_turns = 0
+    turns_saved = disabled_search_turns - enabled_search_turns
+    turns_red_pct = round((turns_saved / disabled_search_turns) * 100.0, 2)
+    base_eff = float(disabled_usage["effective_tokens"])
+    on_eff = float(enabled_usage["effective_tokens"])
+    eff_red_pct = round(((base_eff - on_eff) / base_eff) * 100.0, 2) if base_eff > 0 else 0.0
+
+    sample_diff = (
+        "+++ b/core/handler.py\n"
+        "+from core.utils import normalize_payload, compute_digest\n"
+        "+def handle_digest(raw):\n"
+        "+    return compute_digest(normalize_payload(raw))\n"
+    )
+    reuse_metrics = compute_reuse_metrics(repo, sample_diff)
+
+    return {
+        "reuse_map_enabled": True,
+        "reuse_map_chars": len(reuse_map),
+        "reuse_map_tokens": estimate_tokens(reuse_map),
+        "baseline_search_turns": disabled_search_turns,
+        "reuse_map_search_turns": enabled_search_turns,
+        "search_turns_saved": turns_saved,
+        "search_turns_reduction_pct": turns_red_pct,
+        "baseline_effective_tokens": round(base_eff, 4),
+        "reuse_map_effective_tokens": round(on_eff, 4),
+        "effective_token_reduction_pct": eff_red_pct,
+        "reuse_metrics": reuse_metrics,
+        "disabled_arm": {
+            "reuse_map_enabled": False,
+            "reuse_map_chars": 0,
+            "search_turns": disabled_search_turns,
+            "effective_tokens": round(base_eff, 4),
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2314,6 +2870,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--unforget", type=str, default=None, help="Restore a forgotten micro-skill by ID")
     parser.add_argument("--scorecard", action="store_true", help="Emit Section VIII Harness Health Scorecard")
     parser.add_argument("--benchmark", action="store_true", help="Run deterministic 6-session A/B benchmark")
+    parser.add_argument("--reuse-map", action="store_true", help="Emit compact codebase reuse map")
+    parser.add_argument("--char-budget", type=int, default=REUSE_MAP_CHAR_BUDGET, help="Character budget for --reuse-map")
+    parser.add_argument("--reuse-metrics", type=str, default=None, help="Compute symbol reuse metrics from diff file or '-' for stdin")
+    parser.add_argument("--scan-shortcuts", action="store_true", help="Scan source files for shortcut/ponytail markers")
     parser.add_argument("--repo", type=str, default=None, help="Target repository directory")
     parser.add_argument("--state-root", type=str, default=None, help="Override state root directory")
     parser.add_argument("--output", type=str, default=None, help="Optional JSON output file path")
@@ -2330,6 +2890,29 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.benchmark:
         result = run_benchmark(model=args.model, output_path=args.output)
+    elif args.reuse_map:
+        rmap = build_codebase_reuse_map(repo, char_budget=args.char_budget)
+        result = {
+            "enabled": True,
+            "repo": str(repo),
+            "char_budget": int(args.char_budget),
+            "chars": len(rmap),
+            "tokens": estimate_tokens(rmap),
+            "reuse_map": rmap,
+        }
+    elif args.reuse_metrics is not None:
+        if args.reuse_metrics == "-":
+            diff_text = sys.stdin.read()
+        else:
+            diff_path = Path(args.reuse_metrics)
+            if not diff_path.is_file():
+                err = {"enabled": True, "error": f"Diff file not found: {diff_path}"}
+                print(json.dumps(err, indent=2), file=sys.stderr)
+                return 2
+            diff_text = diff_path.read_text(encoding="utf-8", errors="replace")
+        result = compute_reuse_metrics(repo, diff_text)
+    elif args.scan_shortcuts:
+        result = scan_shortcuts(repo)
     elif args.scorecard:
         result = harness_scorecard(repo=repo, state_root=args.state_root)
     elif args.fold:

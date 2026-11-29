@@ -206,7 +206,7 @@ class TestDecisionRouter(unittest.TestCase):
             REPO_ROOT / ".antigravity" / "decision_config.json",
             Path.home() / ".gemini" / "decision_config.json",
         ]
-        saved_cfgs = {cp: cp.read_text(encoding="utf-8") for cp in cfg_targets if cp.is_file()}
+        saved_cfgs = {cp: cp.read_bytes() for cp in cfg_targets if cp.is_file()}
         try:
             proc_disable = subprocess.run(
                 [sys.executable, str(script_path), "--disable"],
@@ -229,8 +229,8 @@ class TestDecisionRouter(unittest.TestCase):
             self.assertTrue(data_enable["enabled"])
             self.assertEqual(data_enable["status"], "enabled")
         finally:
-            for cp, orig_txt in saved_cfgs.items():
-                cp.write_text(orig_txt, encoding="utf-8")
+            for cp, orig_bytes in saved_cfgs.items():
+                cp.write_bytes(orig_bytes)
 
     # --- Task 2: Deterministic Compact Prefix Serialization (M5) ---
     def test_compact_deterministic_serialization_hash_parity(self):
