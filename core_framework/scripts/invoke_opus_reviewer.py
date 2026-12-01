@@ -316,7 +316,7 @@ def discover_antigravity_runtime(repo_root: Path) -> dict:
 
     # Discover subagent tomls
     agents_dir = repo_root / ".antigravity" / "agents"
-    expected_agents = ["asw-plan-audit.toml", "asw-opposition-reviewer.toml", "asw-reviewer.toml"]
+    expected_agents = ["asw-plan-audit.toml", "asw-opposition-reviewer.toml", "asw-reviewer.toml", "asw-reviewer-lite.toml"]
     subagent_status = {}
     for agent_name in expected_agents:
         subagent_status[agent_name] = (agents_dir / agent_name).exists()
@@ -2569,6 +2569,201 @@ def handle_opus_fallback_choice(
     return 2, {"status": "INVALID_OPUS_FALLBACK_CHOICE", "error": f"Unsupported choice: {norm_choice}"}
 
 
+_HIGH_RISK_PATH_RE = re.compile(
+    r"(?:^|[^a-z0-9])("
+    r"auth|authentication|authorization|oauth2?|oidc|jwt|rbac|abac|saml|"
+    r"crypto|cryptograph\w*|encrypt\w*|decrypt\w*|cipher|hmac|"
+    r"security|secret|secrets|credential|credentials|password|tls|mtls|ssl|csrf|xss|sqli|"
+    r"payment|payments|billing|invoice|ledger|stripe|fintech|quant|trading|"
+    r"concurren\w*|mutex|semaphore|deadlock|race|atomic|"
+    r"migration|migrations|alembic"
+    r")(?:[^a-z0-9]|$)",
+    re.IGNORECASE,
+)
+
+
+def _extract_diff_touched_files(diff_text: str) -> list[str]:
+    """Extract unique touched file paths from a unified git diff."""
+    seen: list[str] = []
+    for line in diff_text.splitlines():
+        cand = ""
+        if line.startswith("+++ "):
+            raw = line[4:].strip()
+            if raw != "/dev/null":
+                cand = raw[2:] if raw.startswith(("a/", "b/")) else raw
+        elif line.startswith("diff --git "):
+            parts = line.strip().split()
+            if len(parts) >= 4:
+                raw = parts[3]
+                cand = raw[2:] if raw.startswith(("a/", "b/")) else raw
+        if cand:
+            norm = cand.replace("\\", "/")
+            if norm not in seen:
+                seen.append(norm)
+    return seen
+
+
+def _find_high_risk_files(paths: list[str] | tuple[str, ...] | None) -> list[str]:
+    """Return paths matching high-risk security, auth, crypto, payment, concurrency, or migration tokens."""
+    if not paths:
+        return []
+    matched: list[str] = []
+    for raw in paths:
+        path_str = str(raw or "").strip()
+        if not path_str:
+            continue
+        split_tokens = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", path_str.replace("\\", "/"))
+        split_tokens = re.sub(r"[_/.\-]+", " ", split_tokens)
+        if _HIGH_RISK_PATH_RE.search(split_tokens):
+            matched.append(path_str)
+    return matched
+
+
+def _infer_initial_profile_from_prompt(prompt: str) -> str:
+    """Infer initial adaptive effort profile from prompt via decision_router when available."""
+    if not prompt or not prompt.strip():
+        return "C1_LIGHT"
+    try:
+        dr_path = Path(__file__).resolve().parent / "decision_router.py"
+        if dr_path.is_file():
+            spec = importlib.util.spec_from_file_location("_cascade_decision_router", dr_path)
+            if spec is not None and spec.loader is not None:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                res = mod.compute_effort_and_topology(prompt)
+                prof = str(res.get("profile", "")).strip().upper()
+                if prof in ("C0_NANO", "C1_LIGHT", "C2_STANDARD", "C3_FRONTIER"):
+                    return prof
+    except Exception:
+        pass
+    return "C1_LIGHT"
+
+
+def evaluate_cascade_escalation(
+    *,
+    initial_profile: str | None = None,
+    prompt: str = "",
+    test_failure_strikes: int = 0,
+    floor_guard_ok: bool = True,
+    floor_guard_violations: int = 0,
+    mutation_score: float | None = None,
+    touched_files: list[str] | tuple[str, ...] | None = None,
+    diff_text: str = "",
+    reviewer_output: str = "",
+) -> dict[str, object]:
+    """Evaluate the 5 independent upward Safety Cascade triggers to C3_FRONTIER."""
+    eff_profile = (initial_profile or "").strip().upper()
+    if eff_profile not in ("C0_NANO", "C1_LIGHT", "C2_STANDARD", "C3_FRONTIER"):
+        eff_profile = _infer_initial_profile_from_prompt(prompt)
+
+    files_list: list[str] = []
+    if touched_files:
+        files_list = [str(f).strip() for f in touched_files if str(f).strip()]
+    elif diff_text.strip():
+        files_list = _extract_diff_touched_files(diff_text)
+
+    triggered_by: list[str] = []
+
+    if int(test_failure_strikes) >= 2:
+        triggered_by.append("test_failure_strikes>=2")
+
+    if (not bool(floor_guard_ok)) or int(floor_guard_violations) > 0:
+        triggered_by.append("floor_guard_violation")
+
+    if mutation_score is not None and float(mutation_score) < 0.75:
+        triggered_by.append("sting_mutation_score<0.75")
+
+    high_risk_files = _find_high_risk_files(files_list)
+    if eff_profile in ("C0_NANO", "C1_LIGHT") and high_risk_files:
+        triggered_by.append("deceptive_high_risk_diff")
+
+    if reviewer_output and re.search(r"\bESCALATE_TO_HIGH\b", reviewer_output):
+        triggered_by.append("reviewer_escalate_to_high")
+
+    escalate = len(triggered_by) > 0
+    target_profile = "C3_FRONTIER" if escalate else eff_profile
+    if escalate:
+        target_reviewer = "Gemini 4 Neon (High) + Claude Opus 5.5"
+    elif eff_profile == "C0_NANO":
+        target_reviewer = "deterministic_only"
+    elif eff_profile == "C1_LIGHT":
+        target_reviewer = "asw-reviewer-lite"
+    elif eff_profile == "C2_STANDARD":
+        target_reviewer = "Gemini 4 Neon (High) + invoke_opus_reviewer.py"
+    else:
+        target_reviewer = "Gemini 4 Neon (High) + Claude Opus 5.5"
+
+    return {
+        "escalate": escalate,
+        "initial_profile": eff_profile,
+        "target_profile": target_profile,
+        "target_reviewer": target_reviewer,
+        "triggered_by": triggered_by,
+        "high_risk_files": high_risk_files,
+        "touched_files": files_list,
+    }
+
+
+def extract_plan_task_efforts(plan_text_or_path: str | Path) -> list[dict[str, object]]:
+    """Parse per-task TAB Effort (low|medium|high|xhigh) from ## Execution Tasks in a plan."""
+    if isinstance(plan_text_or_path, Path):
+        text = read_text_resilient(plan_text_or_path)
+    else:
+        raw_str = str(plan_text_or_path or "")
+        if raw_str and "\n" not in raw_str and len(raw_str) < 260:
+            cand = Path(raw_str)
+            text = read_text_resilient(cand) if cand.is_file() else raw_str
+        else:
+            text = raw_str
+
+    if not text.strip():
+        return []
+
+    sec_match = re.search(
+        r"^##\s+Execution\s+Tasks\b(.*?)(?=\n##\s+|\Z)",
+        text,
+        re.DOTALL | re.MULTILINE | re.IGNORECASE,
+    )
+    if not sec_match:
+        return []
+
+    sec_body = sec_match.group(1)
+    task_header_re = re.compile(r"^\s*-\s+\[([xX\s])\]\s+(?:\*\*)?(Task\s+\d+|[A-Za-z0-9_.-]+)\b(.*)$")
+    effort_re = re.compile(
+        r"\*\*Effort:\*\*\s*(low|medium|high|xhigh)\b|\bEffort:\s*(low|medium|high|xhigh)\b",
+        re.IGNORECASE,
+    )
+
+    tasks: list[dict[str, object]] = []
+    cur_task: dict[str, object] | None = None
+    for line in sec_body.splitlines():
+        hm = task_header_re.match(line)
+        if hm:
+            if cur_task is not None:
+                tasks.append(cur_task)
+            checked = hm.group(1).lower() == "x"
+            task_id = hm.group(2).strip()
+            title_tail = hm.group(3).strip().strip("*").strip()
+            em = effort_re.search(line)
+            effort = (em.group(1) or em.group(2)).lower() if em else "medium"
+            cur_task = {
+                "task_id": task_id,
+                "checked": checked,
+                "title": title_tail,
+                "effort": effort,
+                "explicit_effort": bool(em),
+            }
+        elif cur_task is not None:
+            em = effort_re.search(line)
+            if em and not cur_task["explicit_effort"]:
+                cur_task["effort"] = (em.group(1) or em.group(2)).lower()
+                cur_task["explicit_effort"] = True
+
+    if cur_task is not None:
+        tasks.append(cur_task)
+    return tasks
+
+
 def audit_diff(
     plan_path: Path | None,
     diff_path: Path | None,
@@ -2579,6 +2774,9 @@ def audit_diff(
     verify_mutations: bool = False,
     mutation_threshold: float = 0.75,
     mutation_tests: list[str] | tuple[str, ...] | None = None,
+    initial_profile: str | None = None,
+    test_failure_strikes: int = 0,
+    reviewer_output: str = "",
 ) -> tuple[str, list[dict], str]:
     """Audit code diff and evidence across the 4 opposition-reviewer attack vectors and Anti-Shortcut tripwires."""
     findings = []
@@ -3091,6 +3289,7 @@ def audit_diff(
 
     # STING AST Mutation Verification Gate (optional --verify-mutations)
     mutation_summary_line = None
+    mut_score_val: float | None = None
     if verify_mutations and diff_content.strip():
         try:
             try:
@@ -3109,6 +3308,7 @@ def audit_diff(
             )
             mut_status = mut_res.get("status", "unknown")
             mut_score = float(mut_res.get("mutation_score", 0.0))
+            mut_score_val = mut_score
             mut_killed = int(mut_res.get("killed", 0))
             mut_viable = int(mut_res.get("viable", 0))
             mut_survived = int(mut_res.get("survived", 0))
@@ -3152,6 +3352,20 @@ def audit_diff(
     diff_kb = max(len(diff_content.encode("utf-8")) / 1024.0, 0.001)
     blind_hunter_floor = min(int(math.sqrt(diff_kb) + 1), 10)
 
+    fg_violations_count = len(fg_res.get("findings", []))
+    fg_passed = bool(fg_res.get("passed", True))
+    eff_initial_profile = (initial_profile or "C2_STANDARD").strip().upper()
+    cascade_telemetry = evaluate_cascade_escalation(
+        initial_profile=eff_initial_profile,
+        test_failure_strikes=test_failure_strikes,
+        floor_guard_ok=fg_passed,
+        floor_guard_violations=fg_violations_count,
+        mutation_score=mut_score_val,
+        diff_text=diff_content,
+        reviewer_output=reviewer_output,
+    )
+    plan_task_efforts = extract_plan_task_efforts(plan_content) if plan_content else []
+
     critical_or_high = [f for f in findings if f["level"] in ("CRITICAL", "HIGH")]
     verdict = "ASW REJECTED" if critical_or_high else "ASW APPROVED"
 
@@ -3162,6 +3376,12 @@ def audit_diff(
         else "`Claude Opus 5.5` (Native Antigravity Subagent `asw-opposition-reviewer`)"
     )
 
+    cascade_summary = (
+        f"ESCALATED -> {cascade_telemetry['target_profile']} ({', '.join(cascade_telemetry['triggered_by'])})"
+        if cascade_telemetry["escalate"]
+        else f"NONE ({cascade_telemetry['initial_profile']})"
+    )
+
     review_text = [
         "# Antigravity Claude Opus 5.5 Diff Opposition Review",
         "",
@@ -3169,7 +3389,11 @@ def audit_diff(
         f"**Diff File**: `{diff_path.name if (diff_path and diff_path.exists()) else 'git-files-diff'}`",
         f"**Reviewer**: {reviewer_line}",
         f"**BMAD 5-Lens Audit**: `blind-hunter (floor N={blind_hunter_floor}, diff={diff_kb:.2f} kB) + edge-case-hunter + verification-gap + intent-alignment + opus-cross-family`",
+        f"**Safety Cascade**: `{cascade_summary}`",
     ]
+    if plan_task_efforts:
+        effort_summary = ", ".join(f"{t['task_id']}:{t['effort']}" for t in plan_task_efforts)
+        review_text.append(f"**TAB Task Efforts**: `{effort_summary}`")
     if mutation_summary_line:
         review_text.append(mutation_summary_line)
     if active_fallback:
@@ -3226,6 +3450,14 @@ def main():
     parser.add_argument("--mutation-tests", type=str, default=None, help="Comma-separated pytest target paths for --verify-mutations")
     parser.add_argument("--floor-guard", action="store_true", help="Audit diff for suppressions, test skips/deletions, assertion drops, and loosened constraints")
     parser.add_argument("--review-history", type=Path, default=None, help="Path to JSON review cycle history for doubt-theater detection")
+    parser.add_argument("--evaluate-cascade", action="store_true", help="Evaluate 5-trigger Safety Cascade escalation to C3_FRONTIER")
+    parser.add_argument("--text", type=str, default="", help="Prompt text for --evaluate-cascade")
+    parser.add_argument("--initial-profile", type=str, default=None, help="Initial profile (C0_NANO..C3_FRONTIER) for --evaluate-cascade")
+    parser.add_argument("--failure-strikes", type=int, default=0, help="Test failure strike count for --evaluate-cascade")
+    parser.add_argument("--floor-guard-ok", type=str, default="true", help="Whether Floor Guard passed (true|false) for --evaluate-cascade")
+    parser.add_argument("--floor-guard-violations", type=int, default=0, help="Floor Guard violation count for --evaluate-cascade")
+    parser.add_argument("--mutation-score", type=float, default=None, help="STING mutation score for --evaluate-cascade")
+    parser.add_argument("--reviewer-output", type=str, default="", help="Reviewer output text for --evaluate-cascade")
     parser.add_argument(
         "--opus-fallback-choice",
         type=str,
@@ -3261,7 +3493,41 @@ def main():
     if args.sync_agents:
         return sync_agents(repo_root)
 
-    if args.floor_guard:
+    if args.evaluate_cascade:
+        files_list = (
+            [f.strip() for f in re.split(r"[,;]+", args.files) if f.strip()]
+            if args.files
+            else None
+        )
+        raw_diff = read_text_resilient(args.diff) if (args.diff and args.diff.exists()) else ""
+        fg_ok = str(args.floor_guard_ok).strip().lower() not in ("0", "false", "no", "off")
+        cascade_res = evaluate_cascade_escalation(
+            initial_profile=args.initial_profile,
+            prompt=args.text,
+            test_failure_strikes=args.failure_strikes,
+            floor_guard_ok=fg_ok,
+            floor_guard_violations=args.floor_guard_violations,
+            mutation_score=args.mutation_score,
+            touched_files=files_list,
+            diff_text=raw_diff,
+            reviewer_output=args.reviewer_output,
+        )
+        as_json = args.json or (args.output is not None and args.output.suffix.lower() == ".json")
+        if as_json:
+            rendered = json.dumps(cascade_res, indent=2) + "\n"
+        else:
+            rendered = (
+                f"Safety Cascade: {'ESCALATE' if cascade_res['escalate'] else 'HOLD'} "
+                f"({cascade_res['initial_profile']} -> {cascade_res['target_profile']} | "
+                f"reviewer={cascade_res['target_reviewer']} | triggers={cascade_res['triggered_by']})\n"
+            )
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(rendered, encoding="utf-8", newline="\n")
+        sys.stdout.write(rendered)
+        return 0
+
+    if args.floor_guard and not args.mode:
         raw_diff = read_text_resilient(args.diff) if (args.diff and args.diff.exists()) else ""
         if args.files or not raw_diff.strip():
             gen_diff = build_git_diff_from_files(args.files, workdir)
@@ -3409,6 +3675,7 @@ def main():
             verify_mutations=args.verify_mutations,
             mutation_threshold=args.mutation_threshold,
             mutation_tests=mut_tests,
+            initial_profile=args.initial_profile,
         )
         out_path = args.output or (workdir / ".asw" / "reviews" / "diff-review-latest.md")
         out_path.parent.mkdir(parents=True, exist_ok=True)

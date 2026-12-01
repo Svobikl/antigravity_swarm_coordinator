@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { safeMode } from "./asw-redact.mjs";
+import { redactSecrets, safeMode } from "./asw-redact.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const MAX_AUTO_CONTINUES = 3;
@@ -20,6 +20,62 @@ const INACTIVE_PLAN_STATUSES = new Set([
   "canceled",
 ]);
 const TERMINAL_STATE_STATUS_RE = /^(?:orchestration\s+complete|complete(?:d)?|done|cancell?ed|failed|aborted|stopped|expired)$/i;
+const QUOTA_EXHAUSTION_ERROR_RE =
+  /\b(?:http(?:\/[0-9.]+)?\s+)?429(?:\s+too\s+many\s+requests)?\b|\btoo\s+many\s+requests\b|\bresource_exhausted\b|\binsufficient_quota\b|\bquota_exhausted\b|\byour\s+quota\s+has\s+reached\b|\bindividual\s+quota\s+reached\b|\bsubscription_limit_reached\b/i;
+
+function activePlanNameForCheckpoint(cwd) {
+  try {
+    const stateInfo = readStartWorkState(cwd);
+    if (stateInfo?.isFresh && !stateInfo.isTerminal && stateInfo.planName) {
+      return stateInfo.planName;
+    }
+    const plansDir = join(cwd, ".asw", "plans");
+    if (!existsSync(plansDir)) return "";
+    const files = readdirSync(plansDir)
+      .filter((f) => f.endsWith(".md") && !IGNORED_PLAN_NAMES.has(f.toLowerCase()))
+      .map((f) => ({ name: f, fullPath: join(plansDir, f), mtimeMs: statSync(join(plansDir, f)).mtimeMs }))
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const candidate of files) {
+      const fm = extractFrontmatterStatus(readFileSync(candidate.fullPath, "utf8"));
+      if (!INACTIVE_PLAN_STATUSES.has(fm)) return candidate.name;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function captureQuotaExhaustedCheckpoint(payload, cwd) {
+  if (String(payload?.terminationReason ?? "").trim().toUpperCase() !== "ERROR") return;
+  const rawErr = payload?.error ?? payload?.errorMessage ?? payload?.message ?? "";
+  const errText = typeof rawErr === "string" ? rawErr : JSON.stringify(rawErr ?? "");
+  if (!errText || !QUOTA_EXHAUSTION_ERROR_RE.test(errText)) return;
+  const stateDir = join(cwd, ".asw", "state");
+  const targetPath = join(stateDir, "quota-exhausted-checkpoint.json");
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  const checkpoint = {
+    version: 1,
+    ts: Date.now(),
+    recorded_at: new Date().toISOString(),
+    termination_reason: "ERROR",
+    exhaustion_detected: true,
+    critical_quota_detected: true,
+    remaining_pct: 0,
+    active_plan: activePlanNameForCheckpoint(cwd),
+    error: redactSecrets(errText).slice(0, 500),
+  };
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(tmpPath, `${JSON.stringify(checkpoint, null, 2)}\n`, "utf8");
+    renameSync(tmpPath, targetPath);
+  } catch {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // fail-open
+    }
+  }
+}
 
 function foldTranscriptOnStop(payload, repoDir) {
   const envVal = String(process.env.ASW_TOKEN_ECONOMIZER_ENABLED ?? "").trim().toLowerCase();
@@ -228,6 +284,9 @@ if (
   payload.continuationActive === true ||
   (payload.terminationReason && payload.terminationReason !== "NO_TOOL_CALL")
 ) {
+  if (!safeMode(payload) && payload.terminationReason === "ERROR") {
+    captureQuotaExhaustedCheckpoint(payload, cwd);
+  }
   // When fullyIdle === false, continuationActive === true, or terminationReason is USER_CANCELED/ERROR/MAX_INVOCATIONS,
   // never override termination or inject continuation.
   process.stdout.write(JSON.stringify({ decision: "" }));

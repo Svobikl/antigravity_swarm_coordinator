@@ -46,7 +46,13 @@ In Antigravity, the UI model selector only sets the model of the **main conversa
 
 ## Hook Aliases
 
-The installed PreInvocation hook (`hooks.json` -> `asw-hook.mjs`) wakes this mode from `asw`, `asw-loop`, and `swarmwork`.
+The installed PreInvocation hook (`hooks.json` -> `asw-hook.mjs`) wakes this mode from `asw`, `asw-loop`, and `swarmwork`, and wakes full-High/xhigh mode from `/asw_xhigh`, `asw-xhigh`, and `--xhigh`.
+
+## Adaptive 4-Profile Effort Routing vs. Legacy `/asw_xhigh`
+
+- **Default `/asw` Adaptive Routing (`C0_NANO..C3_FRONTIER`):** `decision_router.py --mode route-effort` selects `C0_NANO` (`solo_fast`, `Hydrogen low`/`flash_lite`, `deterministic_only`), `C1_LIGHT` (`exec_plus_light_opponent`, `asw-reviewer-lite` on `Neon low`), `C2_STANDARD` (`lean_quad_swarm`, per-wave `TAB` `Effort:` `low|medium|high|xhigh` + `Neon high` + `invoke_opus_reviewer.py`), or `C3_FRONTIER` (`full_quad_frontier`, `Carbon high` + `Hydrogen high|xhigh` + `Opus 5.5`).
+- **5-Trigger Safety Cascade:** Automatically escalates `C0_NANO`/`C1_LIGHT` to `C3_FRONTIER` (`Gemini 4 Neon (High) + Claude Opus 5.5`) on `test_failure_strikes >= 2`, Floor Guard fail, `STING` mutation score `< 0.75`, deceptive diff touching high-risk paths (`auth`/`crypto`/`jwt`/`rbac`/`security`/`payment`/`concurrency`/`migration`), or `ESCALATE_TO_HIGH` in reviewer output.
+- **Legacy Full-High/xhigh Escape (`asw_xhigh`):** Invoke `/asw_xhigh` (or `--xhigh`, or set `ASW_ADAPTIVE_EFFORT_ENABLED=0`) to bypass adaptive scaling and lock `C3_FRONTIER` / `xhigh` (`FULL-HIGH/XHIGH LOCKED (asw_xhigh)`).
 
 ## Automatic Sub-Skill Orchestration & Mode-1 Routing
 

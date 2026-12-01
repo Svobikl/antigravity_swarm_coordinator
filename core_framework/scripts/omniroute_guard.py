@@ -16,10 +16,12 @@ import argparse
 import datetime
 import ipaddress
 import json
+import math
 import os
 import re
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -28,6 +30,8 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_OMNIROUTE_ENDPOINT = "http://127.0.0.1:20128/v1"
+DEFAULT_CRITICAL_QUOTA_PCT = 3.0
+DEFAULT_QUOTA_SNAPSHOT_MAX_AGE_SECONDS = 1800.0
 DEFAULT_LOCAL_DISCOVERY_TARGETS: tuple[tuple[str, str, str], ...] = (
     ("ollama", "http://127.0.0.1:11434/api/tags", "http://127.0.0.1:11434/v1"),
     ("ollama_openai", "http://127.0.0.1:11434/v1/models", "http://127.0.0.1:11434/v1"),
@@ -66,6 +70,8 @@ _EXHAUSTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\binsufficient_quota\b", re.IGNORECASE),
     re.compile(r"\bcredit\s+balance\s+is\s+too\s+low\b", re.IGNORECASE),
     re.compile(r"\bquota_exhausted\b", re.IGNORECASE),
+    re.compile(r"\byour\s+quota\s+has\s+reached\b", re.IGNORECASE),
+    re.compile(r"\bindividual\s+quota\s+reached\b", re.IGNORECASE),
     re.compile(r"\bsubscription_limit_reached\b", re.IGNORECASE),
     re.compile(r"\brate_limit_exceeded\b", re.IGNORECASE),
     re.compile(r"\bANTIGRAVITY_SUBSCRIPTION_EXHAUSTED\s*=\s*(?:1|true|yes)\b", re.IGNORECASE),
@@ -160,6 +166,325 @@ def detect_subscription_exhaustion(text_or_env: str | dict[str, Any] | None = No
     if not haystack.strip():
         return False
     return any(pat.search(haystack) is not None for pat in _EXHAUSTION_PATTERNS)
+
+
+def _finite_float(val: Any) -> float | None:
+    if isinstance(val, bool) or val is None:
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _resolve_critical_quota_pct(critical_threshold_pct: float | None = None) -> float:
+    explicit = _finite_float(critical_threshold_pct)
+    if explicit is not None:
+        return max(0.0, min(100.0, explicit))
+    env_val = _finite_float(os.environ.get("ASW_CRITICAL_QUOTA_PCT"))
+    if env_val is not None:
+        return max(0.0, min(100.0, env_val))
+    return DEFAULT_CRITICAL_QUOTA_PCT
+
+
+def _format_reset_seconds(seconds: float | int | None) -> str:
+    raw = _finite_float(seconds)
+    if raw is None or raw <= 0:
+        return ""
+    total = int(raw)
+    days = total // 86400
+    hours = (total % 86400) // 3600
+    minutes = (total % 3600) // 60
+    if days > 0:
+        return f"{days}d{hours}h"
+    if hours > 0:
+        return f"{hours}h{minutes}m"
+    return f"{max(1, minutes)}m"
+
+
+def _format_pct(value: float) -> str:
+    rounded = round(float(value), 2)
+    text = f"{rounded:.2f}".rstrip("0").rstrip(".")
+    return text if text else "0"
+
+
+def _parse_timestamp_epoch(node: dict[str, Any]) -> float | None:
+    for key in ("ts", "timestamp", "recorded_at", "recordedAt", "updated_at", "updatedAt", "captured_at"):
+        raw = node.get(key)
+        if raw is None:
+            continue
+        num = _finite_float(raw)
+        if num is not None and num > 0:
+            return num / 1000.0 if num > 1e11 else num
+        if isinstance(raw, str) and raw.strip():
+            s = raw.strip()
+            if s.endswith("Z"):
+                s = s[:-1] + "+00:00"
+            try:
+                dt = datetime.datetime.fromisoformat(s)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=datetime.timezone.utc)
+                return dt.timestamp()
+            except ValueError:
+                continue
+    return None
+
+
+def _extract_row_remaining_and_reset(row: dict[str, Any]) -> tuple[float | None, float | None, str]:
+    rem: float | None = None
+    for key in ("remaining_pct", "remaining_percentage", "remainingPercentage", "remaining_percent", "remainingPercent"):
+        cand = _finite_float(row.get(key))
+        if cand is not None:
+            rem = max(0.0, min(100.0, cand))
+            break
+    if rem is None:
+        for key in ("used_pct", "used_percentage", "usedPercentage", "percentage"):
+            cand = _finite_float(row.get(key))
+            if cand is not None:
+                rem = max(0.0, min(100.0, 100.0 - cand))
+                break
+
+    reset_sec: float | None = None
+    for key in ("refreshes_in_seconds", "refreshesInSeconds", "reset_in_seconds", "resetSeconds"):
+        cand = _finite_float(row.get(key))
+        if cand is not None and cand > 0:
+            reset_sec = cand
+            break
+
+    label = ""
+    for key in ("model", "display_name", "displayName", "name", "id"):
+        val = row.get(key)
+        if isinstance(val, str) and val.strip():
+            label = val.strip()
+            break
+    return rem, reset_sec, label
+
+
+def evaluate_quota_telemetry(
+    payload_or_snapshot: dict[str, Any] | str | Path | None = None,
+    critical_threshold_pct: float | None = None,
+    *,
+    max_age_seconds: float = DEFAULT_QUOTA_SNAPSHOT_MAX_AGE_SECONDS,
+) -> dict[str, Any]:
+    """Extract remaining quota %, reset window, staleness, and <=3% critical threshold status."""
+    threshold = _resolve_critical_quota_pct(critical_threshold_pct)
+    empty_res: dict[str, Any] = {
+        "has_telemetry": False,
+        "remaining_pct": None,
+        "used_pct": None,
+        "critical_threshold_pct": threshold,
+        "is_critical": False,
+        "is_exhausted": False,
+        "stale": False,
+        "age_seconds": None,
+        "reset_in_seconds": None,
+        "reset_display": "",
+        "source": "none",
+        "model": "",
+    }
+
+    data: dict[str, Any] | None = None
+    source = "none"
+    if isinstance(payload_or_snapshot, dict):
+        data = payload_or_snapshot
+        source = str(data.get("source") or "payload")
+    elif isinstance(payload_or_snapshot, Path):
+        if payload_or_snapshot.is_file():
+            try:
+                loaded = json.loads(payload_or_snapshot.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+                    source = "snapshot_file"
+            except (OSError, json.JSONDecodeError):
+                data = None
+    elif isinstance(payload_or_snapshot, str) and payload_or_snapshot.strip():
+        raw_str = payload_or_snapshot.strip()
+        if raw_str.startswith("{"):
+            try:
+                loaded = json.loads(raw_str)
+                if isinstance(loaded, dict):
+                    data = loaded
+                    source = "json_text"
+            except json.JSONDecodeError:
+                data = None
+        else:
+            cand_path = Path(raw_str)
+            if cand_path.is_file():
+                try:
+                    loaded = json.loads(cand_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        data = loaded
+                        source = "snapshot_file"
+                except (OSError, json.JSONDecodeError):
+                    data = None
+
+    if data is not None:
+        ts_epoch = _parse_timestamp_epoch(data)
+        age_seconds: float | None = None
+        if ts_epoch is not None:
+            age_seconds = max(0.0, time.time() - ts_epoch)
+            if age_seconds > max_age_seconds:
+                return {
+                    **empty_res,
+                    "stale": True,
+                    "age_seconds": round(age_seconds, 2),
+                    "source": source,
+                }
+
+        candidates: list[tuple[float, float | None, str]] = []
+
+        # 1. Direct top-level scalar fields (e.g. snapshot JSON)
+        top_rem, top_reset, top_model = _extract_row_remaining_and_reset(data)
+        if top_rem is not None:
+            candidates.append((top_rem, top_reset, top_model))
+
+        # 2. Model quota arrays across Antigravity statusline/hook shapes
+        usage = data.get("usage") or data.get("model_usage") or data.get("modelUsage") or {}
+        if not isinstance(usage, dict):
+            usage = {}
+        rows: list[Any] = []
+        for container in (
+            data.get("model_quota"),
+            data.get("modelQuota"),
+            data.get("model_quotas"),
+            data.get("modelQuotas"),
+            usage.get("model_quota"),
+            usage.get("modelQuota"),
+            usage.get("model_quotas"),
+            usage.get("modelQuotas"),
+            usage.get("models"),
+        ):
+            if isinstance(container, list) and container:
+                rows = container
+                break
+
+        active_model_name = ""
+        if isinstance(data.get("model"), dict):
+            active_model_name = str(
+                data["model"].get("display_name")
+                or data["model"].get("displayName")
+                or data["model"].get("id")
+                or ""
+            ).strip().lower()
+        elif isinstance(data.get("model"), str):
+            active_model_name = data["model"].strip().lower()
+
+        row_entries: list[tuple[float, float | None, str]] = []
+        matched_entries: list[tuple[float, float | None, str]] = []
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            r_rem, r_reset, r_label = _extract_row_remaining_and_reset(item)
+            if r_rem is not None:
+                entry = (r_rem, r_reset, r_label)
+                row_entries.append(entry)
+                if active_model_name and r_label and (
+                    active_model_name in r_label.lower() or r_label.lower() in active_model_name
+                ):
+                    matched_entries.append(entry)
+
+        if matched_entries:
+            candidates.extend(matched_entries)
+        elif row_entries:
+            candidates.extend(row_entries)
+
+        # 3. Windowed quota objects (5h / five_hour / weekly / 1w)
+        quota_obj = data.get("quota") or data.get("quotas")
+        if isinstance(quota_obj, dict):
+            for w_key in ("five_hour", "fiveHour", "5h", "weekly", "one_week", "1w"):
+                w_val = quota_obj.get(w_key)
+                if isinstance(w_val, dict):
+                    w_rem, w_reset, _ = _extract_row_remaining_and_reset(w_val)
+                    if w_rem is not None:
+                        candidates.append((w_rem, w_reset, w_key))
+
+        if candidates:
+            best_rem, best_reset, best_model = min(candidates, key=lambda c: c[0])
+            if best_reset is None:
+                for _, cand_reset, _ in candidates:
+                    if cand_reset is not None and cand_reset > 0:
+                        best_reset = cand_reset
+                        break
+            return {
+                "has_telemetry": True,
+                "remaining_pct": round(best_rem, 4),
+                "used_pct": round(100.0 - best_rem, 4),
+                "critical_threshold_pct": threshold,
+                "is_critical": 0.0 <= best_rem <= threshold,
+                "is_exhausted": best_rem <= 0.0,
+                "stale": False,
+                "age_seconds": round(age_seconds, 2) if age_seconds is not None else None,
+                "reset_in_seconds": best_reset,
+                "reset_display": _format_reset_seconds(best_reset),
+                "source": source,
+                "model": best_model or top_model,
+            }
+
+    # 4. Fallback to ASW_QUOTA_REMAINING_PCT env var when payload is None or had no telemetry
+    if payload_or_snapshot is None or (isinstance(data, dict) and not data):
+        env_rem = _finite_float(os.environ.get("ASW_QUOTA_REMAINING_PCT"))
+        if env_rem is not None:
+            clamped = max(0.0, min(100.0, env_rem))
+            return {
+                "has_telemetry": True,
+                "remaining_pct": round(clamped, 4),
+                "used_pct": round(100.0 - clamped, 4),
+                "critical_threshold_pct": threshold,
+                "is_critical": 0.0 <= clamped <= threshold,
+                "is_exhausted": clamped <= 0.0,
+                "stale": False,
+                "age_seconds": None,
+                "reset_in_seconds": None,
+                "reset_display": "",
+                "source": "env_ASW_QUOTA_REMAINING_PCT",
+                "model": "",
+            }
+
+    return empty_res
+
+
+def detect_critical_quota_minimum(
+    payload_or_snapshot: dict[str, Any] | str | Path | None = None,
+    critical_threshold_pct: float | None = None,
+) -> bool:
+    """Return True when live/snapshot remaining quota is <= critical threshold (default 3.0%)."""
+    return bool(evaluate_quota_telemetry(payload_or_snapshot, critical_threshold_pct)["is_critical"])
+
+
+_CZECH_DIACRITIC_RE = re.compile(r"[ěščřžůďťňĚŠČŘŽŮĎŤŇ]")
+_CZECH_KEYWORD_RE = re.compile(
+    r"(?<![A-Za-z0-9_\u00c0-\u024f])(?:oprav|vytvo[řr]|p[řr]idej|zkontroluj|spus[ťt]|ud[ěe]lej|kv[óo]ta|úkol|chybu|p[řr]ihl[áa][šs]en[íi]|pros[íi]m|m[ůu][žz]e[šs]|nechci|pou[žz]ij)(?![A-Za-z0-9_\u00c0-\u024f])",
+    re.IGNORECASE,
+)
+
+
+def _normalize_ui_lang(raw_lang: str | None) -> str | None:
+    val = str(raw_lang or "").strip().lower()
+    if not val or val == "auto":
+        return None
+    if re.match(r"^(?:cs|cz|czech)(?:[-_]|$)", val):
+        return "cs"
+    return "en"
+
+
+def detect_prompt_language(user_prompt: str | None = None, lang: str | None = None) -> str:
+    """Resolve UI prompt language ('en' default for global community, 'cs' for Czech tasks/flags)."""
+    explicit = _normalize_ui_lang(lang)
+    if explicit is not None:
+        return explicit
+
+    env_raw = str(os.environ.get("ASW_UI_LANG") or "").strip().lower()
+    if env_raw and env_raw != "auto":
+        if re.match(r"^(?:cs|cz|czech)(?:[-_]|$)", env_raw):
+            return "cs"
+        if re.match(r"^(?:en|english)(?:[-_]|$)", env_raw):
+            return "en"
+
+    text = str(user_prompt or "").strip()
+    if text and (_CZECH_DIACRITIC_RE.search(text) or _CZECH_KEYWORD_RE.search(text)):
+        return "cs"
+    return "en"
 
 
 def _scan_banned_config_node(node: Any, trail: str = "config") -> None:
@@ -522,24 +847,85 @@ def build_consent_prompt(
     endpoint: str = DEFAULT_OMNIROUTE_ENDPOINT,
     trigger_reason: str = "subscription_exhausted",
     discovered_servers: list[dict[str, Any]] | None = None,
+    remaining_pct: float | None = None,
+    reset_in_seconds: float | None = None,
+    critical_threshold_pct: float | None = None,
+    critical_quota_detected: bool = False,
+    lang: str | None = None,
+    user_prompt: str | None = None,
 ) -> dict[str, Any]:
     """Return a 3-choice ask_question prompt enforcing explicit task-scoped consent."""
     validated = validate_omniroute_endpoint(endpoint)
     local_models, free_cloud_models = _partition_models(models)
-    local_sub_choices = [
-        "Select auto-detected local model",
-        "Enter custom IP address / URL for local model",
-    ]
+    resolved_lang = detect_prompt_language(user_prompt, lang=lang)
+    is_critical = bool(critical_quota_detected or trigger_reason == "critical_quota_minimum")
+    resolved_threshold = _resolve_critical_quota_pct(critical_threshold_pct)
+    effective_reason = "critical_quota_minimum" if is_critical else trigger_reason
+
+    rem_num = _finite_float(remaining_pct)
+    reset_str = _format_reset_seconds(reset_in_seconds)
+
+    if resolved_lang == "cs":
+        local_sub_choices = [
+            "Vybrat automaticky detekovaný lokální model",
+            "Zadat vlastní IP adresu / URL lokálního modelu",
+        ]
+        if is_critical:
+            if rem_num is not None:
+                rem_str = _format_pct(rem_num)
+                detail = f" (zbývá {rem_str}%{f', reset za {reset_str}' if reset_str else ''})"
+            else:
+                detail = f" (<= {_format_pct(resolved_threshold)}%{f', reset za {reset_str}' if reset_str else ''})"
+            question = (
+                f"Vaše kvóta dosáhla kritického minima{detail} pro úlohu '{task_id}'. "
+                "Žádný kód ani prompty nebyly nikam odeslány. "
+                "Vyberte prosím další postup — lokální model, vlastní IP/URL, free OmniRoute model, nebo uložení checkpointu:"
+            )
+        else:
+            question = (
+                f"Detekováno vyčerpání kvóty / rate-limit pro úlohu '{task_id}'. "
+                "Žádný kód ani prompty nebyly nikam odeslány. Vyberte prosím další postup:"
+            )
+        opt_decline = "(Doporučeno pro citlivá repa) Odmítnout OmniRoute i free modely — zachovat 100% soukromí dat a uložit checkpoint"
+        opt_local = f"Použít lokální model na {validated['endpoint']} (vybrat automaticky detekovaný model nebo zadat vlastní IP/URL)"
+        opt_cloud = f"Použít OmniRoute na {validated['endpoint']} s vybraným free cloud modelem (jen pro tuto úlohu)"
+    else:
+        local_sub_choices = [
+            "Select auto-detected local model",
+            "Enter custom IP address / URL for local model",
+        ]
+        if is_critical:
+            if rem_num is not None:
+                rem_str = _format_pct(rem_num)
+                detail = f" ({rem_str}% remaining{f', resets in {reset_str}' if reset_str else ''})"
+            else:
+                detail = f" (<= {_format_pct(resolved_threshold)}% remaining{f', resets in {reset_str}' if reset_str else ''})"
+            question = (
+                f"Your quota has reached a critical minimum{detail} for task '{task_id}'. "
+                "No code or prompts were sent. "
+                "Choose how to proceed — local model, custom IP/URL, free OmniRoute model, or save checkpoint:"
+            )
+        else:
+            question = (
+                f"Subscription quota/rate-limit detected for task '{task_id}'. "
+                "No code or prompts were sent. Choose how to proceed:"
+            )
+        opt_decline = "(Recommended for sensitive repos) Decline OmniRoute & free models — preserve 100% data privacy and save checkpoint"
+        opt_local = f"Use local model on {validated['endpoint']} (Select auto-detected local model or Enter custom IP address / URL for local model)"
+        opt_cloud = f"Use OmniRoute on {validated['endpoint']} with a selected free cloud model (scoped to current-task)"
+
     return {
         "tool": "ask_question",
         "task_id": task_id,
+        "language": resolved_lang,
         "endpoint": validated["endpoint"],
-        "trigger_reason": trigger_reason,
+        "trigger_reason": effective_reason,
+        "critical_quota_detected": is_critical,
+        "remaining_pct": remaining_pct,
+        "reset_in_seconds": reset_in_seconds,
+        "critical_threshold_pct": resolved_threshold,
         "recommended_default": "decline_preserve_privacy",
-        "question": (
-            f"Subscription quota/rate-limit detected for task '{task_id}'. "
-            "No code or prompts were sent. Choose how to proceed:"
-        ),
+        "question": question,
         "local_models": local_models,
         "free_cloud_models": free_cloud_models,
         "discovered_local_servers": discovered_servers or [],
@@ -547,7 +933,7 @@ def build_consent_prompt(
         "options": [
             {
                 "id": "decline_preserve_privacy",
-                "label": "(Recommended for sensitive repos) Decline OmniRoute & free models — preserve 100% data privacy and save checkpoint",
+                "label": opt_decline,
                 "privacy_tier": "strict_no_external",
                 "external_tokens_sent": 0,
                 "checkpoint_saved": True,
@@ -556,7 +942,7 @@ def build_consent_prompt(
             },
             {
                 "id": "approve_local_only",
-                "label": f"Use local model on {validated['endpoint']} (Select auto-detected local model or Enter custom IP address / URL for local model)",
+                "label": opt_local,
                 "privacy_tier": "local_only",
                 "external_tokens_sent": 0,
                 "reroute_allowed": True,
@@ -567,7 +953,7 @@ def build_consent_prompt(
             },
             {
                 "id": "approve_free_cloud",
-                "label": f"Use OmniRoute on {validated['endpoint']} with a selected free cloud model (scoped to current-task)",
+                "label": opt_cloud,
                 "privacy_tier": "free_cloud",
                 "reroute_allowed": True,
                 "scope": "current-task",
@@ -583,30 +969,57 @@ def build_opus_exhaustion_prompt(
     models: list[str] | None = None,
     endpoint: str = DEFAULT_OMNIROUTE_ENDPOINT,
     discovered_servers: list[dict[str, Any]] | None = None,
+    lang: str | None = None,
+    user_prompt: str | None = None,
 ) -> dict[str, Any]:
     """Return the 3-way fallback prompt when Claude Opus 5.5 credits exhaust during review."""
     validated = validate_omniroute_endpoint(endpoint)
     local_models, free_cloud_models = _partition_models(models)
     all_models = local_models + free_cloud_models
-    local_sub_choices = [
-        "Select auto-detected local model",
-        "Enter custom IP address / URL for local model",
-    ]
+    resolved_lang = detect_prompt_language(user_prompt, lang=lang)
+    if resolved_lang == "cs":
+        local_sub_choices = [
+            "Vybrat automaticky detekovaný lokální model",
+            "Zadat vlastní IP adresu / URL lokálního modelu",
+        ]
+        question = (
+            "Kredity pro Claude Opus 5.5 byly během oponentního review vyčerpány. "
+            "Vyberte záložní cestu pro review:"
+        )
+        lbl_neon = "(Doporučeno) Interní deterministický adversariální engine + Gemini 4 Neon/Carbon High"
+        lbl_omni = (
+            f"Odeslat anonymizovaný ARTIFACT + CONTRACT diff balíček přes {validated['endpoint']} "
+            "(vybrat lokální model, zadat vlastní IP/URL, nebo zvolit free model)"
+        )
+        lbl_pause = "Uložit checkpoint review a počkat na obnovení kvóty Claude Opus 5.5"
+    else:
+        local_sub_choices = [
+            "Select auto-detected local model",
+            "Enter custom IP address / URL for local model",
+        ]
+        question = (
+            "Claude Opus 5.5 credits exhausted during opposing review. "
+            "Select review fallback path:"
+        )
+        lbl_neon = "(Recommended) Internal Deterministic Adversarial Engine + Gemini 4 Neon/Carbon High"
+        lbl_omni = (
+            f"Route secret-redacted ARTIFACT + CONTRACT diff packet via {validated['endpoint']} "
+            "(Select auto-detected local model, Enter custom IP address / URL for local model, or pick free model)"
+        )
+        lbl_pause = "Save review checkpoint and wait for Claude Opus 5.5 quota reset"
     return {
         "tool": "ask_question",
         "task_id": task_id or "opus-review",
+        "language": resolved_lang,
         "endpoint": validated["endpoint"],
         "recommended_default": "neon_carbon",
-        "question": (
-            "Claude Opus 5.5 credits exhausted during opposing review. "
-            "Select review fallback path:"
-        ),
+        "question": question,
         "discovered_local_servers": discovered_servers or [],
         "local_selection_actions": local_sub_choices,
         "options": [
             {
                 "id": "neon_carbon",
-                "label": "(Recommended) Internal Deterministic Adversarial Engine + Gemini 4 Neon/Carbon High",
+                "label": lbl_neon,
                 "recommended": True,
                 "privacy_tier": "internal_only",
                 "external_tokens_sent": 0,
@@ -615,10 +1028,7 @@ def build_opus_exhaustion_prompt(
             {
                 "id": "omniroute:<model>",
                 "prefix": "omniroute:",
-                "label": (
-                    f"Route secret-redacted ARTIFACT + CONTRACT diff packet via {validated['endpoint']} "
-                    "(Select auto-detected local model, Enter custom IP address / URL for local model, or pick free model)"
-                ),
+                "label": lbl_omni,
                 "requires_consent": True,
                 "requires_secret_redaction": True,
                 "scope": "current-task",
@@ -628,7 +1038,7 @@ def build_opus_exhaustion_prompt(
             },
             {
                 "id": "decline_pause",
-                "label": "Save review checkpoint and wait for Claude Opus 5.5 quota reset",
+                "label": lbl_pause,
                 "privacy_tier": "strict_no_external",
                 "external_tokens_sent": 0,
                 "checkpoint_saved": True,
@@ -767,6 +1177,11 @@ def evaluate_omniroute_fallback(
     state_path: Path | None = None,
     repo_root: Path | None = None,
     probe_daemon: bool = False,
+    remaining_pct: float | None = None,
+    quota_snapshot: dict[str, Any] | str | Path | None = None,
+    critical_threshold_pct: float | None = None,
+    lang: str | None = None,
+    user_prompt: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate OmniRoute fallback without ever auto-switching without task-scoped consent."""
     del auto_switch  # Non-negotiable invariant: caller auto_switch=True NEVER bypasses consent.
@@ -776,6 +1191,36 @@ def evaluate_omniroute_fallback(
 
     validated = validate_omniroute_endpoint(endpoint, config=config)
     exhaustion_detected = detect_subscription_exhaustion(signal)
+    resolved_lang = detect_prompt_language(user_prompt, lang=lang)
+
+    if remaining_pct is not None:
+        telemetry = evaluate_quota_telemetry(
+            {"remaining_pct": remaining_pct},
+            critical_threshold_pct=critical_threshold_pct,
+        )
+    elif quota_snapshot is not None:
+        telemetry = evaluate_quota_telemetry(
+            quota_snapshot,
+            critical_threshold_pct=critical_threshold_pct,
+        )
+    elif isinstance(signal, dict):
+        telemetry = evaluate_quota_telemetry(
+            signal,
+            critical_threshold_pct=critical_threshold_pct,
+        )
+    elif signal is None or signal == "":
+        telemetry = evaluate_quota_telemetry(
+            None,
+            critical_threshold_pct=critical_threshold_pct,
+        )
+    else:
+        telemetry = evaluate_quota_telemetry(
+            {},
+            critical_threshold_pct=critical_threshold_pct,
+        )
+
+    critical_quota_detected = bool(telemetry["is_critical"])
+    trigger_reason = "critical_quota_minimum" if critical_quota_detected else "subscription_exhausted"
 
     consent_file = _resolve_consent_path(state_path=state_path, repo_root=repo_root)
     store = _load_consent_store(consent_file)
@@ -792,6 +1237,10 @@ def evaluate_omniroute_fallback(
                 "task_id": tid,
                 "endpoint": validated["endpoint"],
                 "exhaustion_detected": exhaustion_detected,
+                "critical_quota_detected": critical_quota_detected,
+                "trigger_reason": trigger_reason,
+                "remaining_pct": telemetry["remaining_pct"],
+                "reset_in_seconds": telemetry["reset_in_seconds"],
                 "external_tokens_sent": 0,
                 "checkpoint_saved": True,
                 "privacy_tier": "strict_no_external",
@@ -818,6 +1267,10 @@ def evaluate_omniroute_fallback(
                     "task_id": tid,
                     "endpoint": stored_endpoint,
                     "exhaustion_detected": exhaustion_detected,
+                    "critical_quota_detected": critical_quota_detected,
+                    "trigger_reason": trigger_reason,
+                    "remaining_pct": telemetry["remaining_pct"],
+                    "reset_in_seconds": telemetry["reset_in_seconds"],
                     "external_tokens_sent": 0,
                     "privacy_tier": receipt.get("privacy_tier"),
                     "selected_model": receipt.get("selected_model"),
@@ -842,6 +1295,13 @@ def evaluate_omniroute_fallback(
         tid,
         models=probe_info["models"],
         endpoint=str(validated["endpoint"]),
+        trigger_reason=trigger_reason,
+        remaining_pct=telemetry["remaining_pct"],
+        reset_in_seconds=telemetry["reset_in_seconds"],
+        critical_threshold_pct=telemetry["critical_threshold_pct"],
+        critical_quota_detected=critical_quota_detected,
+        lang=resolved_lang,
+        user_prompt=user_prompt,
     )
     return {
         "status": "AWAITING_USER_CONSENT",
@@ -849,8 +1309,13 @@ def evaluate_omniroute_fallback(
         "reroute_allowed": False,
         "consent_required": True,
         "task_id": tid,
+        "language": resolved_lang,
         "endpoint": validated["endpoint"],
         "exhaustion_detected": exhaustion_detected,
+        "critical_quota_detected": critical_quota_detected,
+        "trigger_reason": trigger_reason,
+        "remaining_pct": telemetry["remaining_pct"],
+        "reset_in_seconds": telemetry["reset_in_seconds"],
         "external_tokens_sent": 0,
         "payload_bytes_sent": probe_info.get("payload_bytes_sent", 0),
         "daemon_online": probe_info.get("daemon_online", False),
@@ -964,6 +1429,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, default=None, help="Optional JSON config file for --security-check.")
     parser.add_argument("--state-path", type=Path, default=None, help="Override omniroute_consent.json path.")
     parser.add_argument("--probe-daemon", action="store_true", help="Probe local daemon during --check.")
+    parser.add_argument("--remaining-pct", type=float, default=None, help="Remaining quota percentage (0..100) for proactive <=3 percent guard.")
+    parser.add_argument("--quota-snapshot", type=Path, default=None, help="Path to quota snapshot JSON emitted by statusline/hook.")
+    parser.add_argument("--critical-threshold", type=float, default=None, help="Override critical minimum quota threshold percent (default 3.0).")
+    parser.add_argument("--lang", default=None, help="Prompt language override (default 'en', or 'cs' / 'auto').")
+    parser.add_argument("--user-prompt", default=None, help="Original user task prompt for automatic task-language detection.")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     args = parser.parse_args(argv)
 
@@ -1005,12 +1475,34 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.opus_prompt:
-            res = build_opus_exhaustion_prompt(task_id=args.task_id, endpoint=args.endpoint)
+            res = build_opus_exhaustion_prompt(
+                task_id=args.task_id,
+                endpoint=args.endpoint,
+                lang=args.lang,
+                user_prompt=args.user_prompt,
+            )
             print(json.dumps(res, indent=2))
             return 0
 
         if args.consent_prompt:
-            res = build_consent_prompt(args.task_id, endpoint=args.endpoint)
+            tel = (
+                evaluate_quota_telemetry({"remaining_pct": args.remaining_pct}, critical_threshold_pct=args.critical_threshold)
+                if args.remaining_pct is not None
+                else evaluate_quota_telemetry(args.quota_snapshot, critical_threshold_pct=args.critical_threshold)
+                if args.quota_snapshot is not None
+                else {"is_critical": False, "remaining_pct": None, "reset_in_seconds": None, "critical_threshold_pct": _resolve_critical_quota_pct(args.critical_threshold)}
+            )
+            res = build_consent_prompt(
+                args.task_id,
+                endpoint=args.endpoint,
+                trigger_reason="critical_quota_minimum" if tel["is_critical"] else "subscription_exhausted",
+                remaining_pct=tel["remaining_pct"],
+                reset_in_seconds=tel["reset_in_seconds"],
+                critical_threshold_pct=tel["critical_threshold_pct"],
+                critical_quota_detected=bool(tel["is_critical"]),
+                lang=args.lang,
+                user_prompt=args.user_prompt,
+            )
             print(json.dumps(res, indent=2))
             return 0
 
@@ -1039,6 +1531,11 @@ def main(argv: list[str] | None = None) -> int:
                 endpoint=args.endpoint,
                 state_path=args.state_path,
                 probe_daemon=args.probe_daemon,
+                remaining_pct=args.remaining_pct,
+                quota_snapshot=args.quota_snapshot,
+                critical_threshold_pct=args.critical_threshold,
+                lang=args.lang,
+                user_prompt=args.user_prompt,
             )
             print(json.dumps(res, indent=2))
             return 0

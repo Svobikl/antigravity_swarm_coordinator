@@ -30,6 +30,7 @@ DEFAULT_DECISION_CONFIG: dict[str, object] = {
     "preferred_checkpoint": "multilingual",
     "compact_question_schema": True,
     "use_local_snapshot_fastload": True,
+    "adaptive_effort_enabled": True,
 }
 
 
@@ -78,6 +79,14 @@ def load_decision_config() -> dict[str, object]:
             cfg["enabled"] = False
         elif s in ("1", "true", "yes", "on"):
             cfg["enabled"] = True
+
+    adaptive_env = os.environ.get("ASW_ADAPTIVE_EFFORT_ENABLED")
+    if adaptive_env is not None:
+        s = adaptive_env.strip().lower()
+        if s in ("0", "false", "no", "off"):
+            cfg["adaptive_effort_enabled"] = False
+        elif s in ("1", "true", "yes", "on"):
+            cfg["adaptive_effort_enabled"] = True
 
     return cfg
 
@@ -483,12 +492,17 @@ _PATH_OR_FILE_RE = re.compile(
     r"(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+|\b[A-Za-z0-9_-]+\.[A-Za-z0-9]{1,6}\b)"
 )
 
+_XHIGH_CMD_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_./-])/?(?:asw[-_]xhigh|swarmwork[-_]xhigh|asw\s+xhigh)(?![A-Za-z0-9_/-])"
+    r"|(?<![A-Za-z0-9_-])--xhigh(?![A-Za-z0-9_-]))",
+    re.IGNORECASE,
+)
 _LEADING_SLASH_CMD_RE = re.compile(
-    r"^\s*/?(asw-plan|asw-clarify|asw-test-gui|asw-start-work|start-work|asw-review|asw-goal|asw-cleanup|asw-loop|asw)(?![A-Za-z0-9_/-])",
+    r"^\s*/?(asw[-_]xhigh|swarmwork[-_]xhigh|asw\s+xhigh|asw-plan|asw-clarify|asw-test-gui|asw-start-work|start-work|asw-review|asw-goal|asw-cleanup|asw-loop|asw)(?![A-Za-z0-9_/-])",
     re.IGNORECASE,
 )
 _ANY_SLASH_CMD_RE = re.compile(
-    r"(?<![A-Za-z0-9_./-])/(asw-plan|asw-clarify|asw-test-gui|asw-start-work|start-work|asw-review|asw-goal|asw-cleanup|asw-loop|asw)(?![A-Za-z0-9_/-])",
+    r"(?<![A-Za-z0-9_./-])/(asw[-_]xhigh|swarmwork[-_]xhigh|asw\s+xhigh|asw-plan|asw-clarify|asw-test-gui|asw-start-work|start-work|asw-review|asw-goal|asw-cleanup|asw-loop|asw)(?![A-Za-z0-9_/-])",
     re.IGNORECASE,
 )
 _TEST_GUI_MODIFIER_RE = re.compile(
@@ -523,7 +537,7 @@ _QUESTION_START_PATTERNS = (
 )
 
 _STRONG_ACTION_VERBS = (
-    "implement", "build", "add", "create", "design", "refactor", "integrate",
+    "implement", "build", "add", "create", "design", "architect", "orchestrate", "refactor", "integrate",
     "develop", "write", "fix", "repair", "patch", "modify", "update", "edit",
     "verify", "split", "extract", "rename", "clean", "cleanup", "remove", "delete",
     "improve", "enhance", "polish", "deploy", "setup", "configure", "migrate",
@@ -1202,6 +1216,527 @@ def detect_reference_product_intent(
     return {"needs_recon": False, "ask_confirmation": False, "targets": [], "reason": None}
 
 
+_EFFORT_FLAG_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_-])--effort|/effort)\s*(?:=|\s)\s*(low|medium|high|xhigh)\b",
+    re.IGNORECASE,
+)
+_LOW_THINKING_RE = re.compile(
+    r"\b(?:low\s+thinking|minimal\s+thinking|fast\s+mode|n[ií]zk[eé]\s+thinking|rychle|jen\s+rychle)\b",
+    re.IGNORECASE,
+)
+_HIGH_THINKING_RE = re.compile(
+    r"\b(?:deep\s+research|think\s+hard|think\s+deeply|hlubok[aá]\s+anal[yý]za|po[rř][aá]dn[eě]\s+promysli)\b",
+    re.IGNORECASE,
+)
+_CARBON_OVERRIDE_RE = re.compile(
+    r"(?<![A-Za-z0-9_./-])(?:use\s+carbon|carbon\s+tier|carbon\s+model|on\s+carbon|na\s+carbon|pou[zž]ij\s+carbon|carbon)"
+    r"(?![A-Za-z0-9_./-])"
+    r"(?!\s+(?:footprint|emissions|tax|neutral|fiber|steel|monoxide|dioxide))",
+    re.IGNORECASE,
+)
+_ULTRATHINK_RE = re.compile(
+    r"\b(?:ultrathink|ultra\s+think|max\s+thinking|maximum\s+effort)\b",
+    re.IGNORECASE,
+)
+_OVERRIDE_CLEANUP_RE = re.compile(
+    r"(?:(?:--effort|/effort)\s*(?:=|\s)\s*(?:low|medium|high|xhigh)|"
+    r"--xhigh|/?(?:asw[-_]xhigh|swarmwork[-_]xhigh|asw\s+xhigh)|"
+    r"--no[-_]clarify|--clarify|--no[-_]rea|--with[-_]rea|"
+    r"low\s+thinking|minimal\s+thinking|fast\s+mode|rychle|jen\s+rychle|"
+    r"deep\s+research|think\s+hard|think\s+deeply|ultrathink|ultra\s+think|max\s+thinking|maximum\s+effort|"
+    r"(?<![A-Za-z0-9_./-])(?:use\s+carbon|pou[zž]ij\s+carbon|carbon)(?![A-Za-z0-9_./-])"
+    r"(?!\s+(?:footprint|emissions|tax|neutral|fiber|steel|monoxide|dioxide)))",
+    re.IGNORECASE,
+)
+
+_SAFETY_TRIGGER_SPLIT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "auth_crypto_secrets",
+        re.compile(
+            r"\b(?:auth|authentication|authorization|oauth2?|oidc|jwt|rbac|abac|saml|"
+            r"secret|secrets|api\s+key|credential|credentials|password|crypto|cryptograph\w*|"
+            r"encrypt\w*|decrypt\w*|cipher|hmac|signature|tls|mtls|ssl|csrf|xss|sqli|"
+            r"sql\s+injection|autentizac\w*|[sš]ifrov\w*|opr[aá]vn[eě]n\w*)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "concurrency_race_deadlock",
+        re.compile(
+            r"\b(?:concurren\w*|race\s+condition|data\s+race|deadlock|"
+            r"async\s+lock|asyncio\s+lock|mutex|semaphore|thread\s+safe\w*|atomic|"
+            r"lock\s+free|livelock|soub[eě]h\w*|uv[aá]znut[ií])\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "financial_quant_ml_math",
+        re.compile(
+            r"\b(?:financial|fintech|quant|quantitative|sharpe|sortino|cvar|"
+            r"drawdown|backtest\w*|portfolio|trading|order\s+execution|payment|billing|"
+            r"invoice|ledger|idempoten\w*|stripe|gradient|backprop\w*|loss\s+function|"
+            r"stochastic|kalman|eigen\w*|pricing\s+model|ml\s+math|finan[cč]n\w*|"
+            r"kvantitativn\w*|platb\w*)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "destructive_migration",
+        re.compile(
+            r"\b(?:destructive\s+migration|drop\s+table|truncate\s+table|drop\s+column|"
+            r"irreversible\s+migration|production\s+(?:db|database)\s+migration|"
+            r"schema\s+wipe|destruktivn[ií]\s+migrac\w*)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+_SAFETY_VAR_RE = re.compile(r"\bVaR\b")
+_SAFETY_RACE_RE = re.compile(r"\brace\b", re.IGNORECASE)
+
+_NANO_MECHANICAL_RE = re.compile(
+    r"\b(?:typo|typos|p[rř]eklep\w*|rename\s+(?:var(?:iable)?|symbol|param(?:eter)?|field|arg)|"
+    r"p[rř]ejmenuj\s+(?:prom[eě]nn\w*|parametr)|docstring|comment\s+only|"
+    r"whitespace|indent(?:ation)?|formatting|badge|readme\s+typo|fix\s+typo)\b",
+    re.IGNORECASE,
+)
+_READ_ONLY_SUMMARY_RE = re.compile(
+    r"^\s*(?:summarize|summary|explain|describe|inspect|show|list|read|what\s+is|what\s+does|how\s+does|where\s+is|"
+    r"shr[nň]|vysv[eě]tli|popi[sš]|uk[aá][zž]|co\s+d[eě]l[aá]|jak\s+funguje)\b",
+    re.IGNORECASE,
+)
+_NAMED_DOC_REF_RE = re.compile(r"\b(?:README|CHANGELOG|LICENSE|Dockerfile|Makefile)\b")
+_DOMAIN_LAYER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("db", re.compile(r"\b(?:postgres|postgresql|mysql|sqlite|redis|mongodb|database|datab[aá]z\w*|schema|sql|migration|migrace|alembic|prisma|table|tabulk\w*)\b", re.IGNORECASE)),
+    ("api", re.compile(r"\b(?:api|endpoint|rest|graphql|grpc|fastapi|django|flask|express|router|webhook|backend|server|gateway|route)\b", re.IGNORECASE)),
+    ("ui", re.compile(r"\b(?:ui|frontend|react|vue|svelte|nextjs|html|css|tailwind|dashboard|modal|form|component|playwright|browser|chart|graf)\b", re.IGNORECASE)),
+    ("infra", re.compile(r"\b(?:docker|kubernetes|k8s|helm|terraform|iac|ci/cd|pipeline|deploy\w*|nginx|distributed|event-sourced|microservice\w*)\b", re.IGNORECASE)),
+    ("testing_e2e", re.compile(r"\b(?:e2e|end-to-end|integration\s+test\w*|playwright|benchmark\w*)\b", re.IGNORECASE)),
+)
+_ARCH_SCALE_RE = re.compile(
+    r"\b(?:architect\w*|distributed|event[- ]sourced|multi[- ]region|orchestrate|consensus|migration|platform|microservices?)\b",
+    re.IGNORECASE,
+)
+
+
+def _detect_safety_triggers(stripped: str, *, execution_mode: str = "mode_3") -> list[str]:
+    triggers: list[str] = []
+    scan_split = re.sub(r"[_/.-]+", " ", stripped)
+    for label, pat in _SAFETY_TRIGGER_SPLIT_PATTERNS:
+        if pat.search(scan_split):
+            triggers.append(label)
+    if "financial_quant_ml_math" not in triggers and _SAFETY_VAR_RE.search(stripped):
+        triggers.append("financial_quant_ml_math")
+    if "concurrency_race_deadlock" not in triggers and _SAFETY_RACE_RE.search(stripped):
+        triggers.append("concurrency_race_deadlock")
+    if execution_mode == "mode_5" or re.search(r"\bmode\s*5\b|\blong[- ]horizon\b", stripped, re.IGNORECASE):
+        triggers.append("mode_5_long_horizon")
+    return triggers
+
+
+def _build_profile_payload(
+    *,
+    profile: str,
+    effort_level: str,
+    difficulty_score: float,
+    is_read_only: bool,
+    is_mechanical_edit: bool,
+    adaptive_enabled: bool,
+    adaptive_bypassed: bool,
+    override_reason: str | None,
+    safety_triggers: list[str],
+    safety_floor_applied: bool,
+    laya_blended: bool,
+) -> dict[str, object]:
+    if profile == "C0_NANO":
+        topology = "solo_fast"
+        planner_mode = "none"
+        planner_tier: str | None = None
+        planner_effort: str | None = None
+        executor_tier = "Gemini 4 Hydrogen (Low)"
+        executor_model = "flash_lite" if is_read_only else "flash"
+        executor_effort = "low"
+        reviewer_mode = "deterministic_only"
+        reviewer_agent: str | None = None
+        reviewer_tier: str | None = None
+        reviewer_effort: str | None = None
+        reviewer_script: str | None = None
+        skips_carbon = True
+        skips_opus = True
+        tab_per_wave = False
+        cod_budget = "low"
+        cod_directive = "CoD low (<=5 words/step)."
+    elif profile == "C1_LIGHT":
+        topology = "exec_plus_light_opponent"
+        planner_mode = "inline_compact"
+        planner_tier = None
+        planner_effort = None
+        executor_effort = effort_level if effort_level in ("low", "medium") else "low"
+        executor_tier = "Gemini 4 Hydrogen (Medium)" if executor_effort == "medium" else "Gemini 4 Hydrogen (Low)"
+        executor_model = "flash"
+        reviewer_mode = "light_opponent"
+        reviewer_agent = "asw-reviewer-lite"
+        reviewer_tier = "Gemini 4 Neon (Low)"
+        reviewer_effort = "low"
+        reviewer_script = None
+        skips_carbon = True
+        skips_opus = True
+        tab_per_wave = False
+        cod_budget = "medium"
+        cod_directive = "CoD medium (concise steps)."
+    elif profile == "C2_STANDARD":
+        topology = "lean_quad_swarm"
+        planner_mode = "subagent_plan"
+        planner_tier = "Gemini 4 Neon (High)"
+        planner_effort = "high"
+        executor_effort = effort_level if effort_level in ("low", "medium", "high") else "medium"
+        if executor_effort == "high":
+            executor_tier = "Gemini 4 Hydrogen (High)"
+        elif executor_effort == "low":
+            executor_tier = "Gemini 4 Hydrogen (Low)"
+        else:
+            executor_tier = "Gemini 4 Hydrogen (Medium)"
+        executor_model = "flash"
+        reviewer_mode = "neon_plus_deterministic_opus"
+        reviewer_agent = "asw-reviewer"
+        reviewer_tier = "Gemini 4 Neon (High)"
+        reviewer_effort = "high"
+        reviewer_script = "invoke_opus_reviewer.py"
+        skips_carbon = True
+        skips_opus = False
+        tab_per_wave = True
+        cod_budget = "standard"
+        cod_directive = "TAB per-wave effort."
+    else:  # C3_FRONTIER
+        topology = "full_quad_frontier"
+        planner_mode = "subagent_plan"
+        planner_tier = "Gemini 4 Carbon (High)"
+        planner_effort = "xhigh" if effort_level == "xhigh" else "high"
+        executor_effort = effort_level if effort_level in ("high", "xhigh") else "high"
+        executor_tier = "Gemini 4 Hydrogen (High)"
+        executor_model = "flash"
+        reviewer_mode = "full_quad_opposition"
+        reviewer_agent = "asw-opposition-reviewer"
+        reviewer_tier = "Gemini 4 Neon (High) + Claude Opus 5.5"
+        reviewer_effort = "xhigh" if effort_level == "xhigh" else "high"
+        reviewer_script = "invoke_opus_reviewer.py"
+        skips_carbon = False
+        skips_opus = False
+        tab_per_wave = True
+        cod_budget = "full"
+        cod_directive = "Full frontier reasoning."
+
+    return {
+        "enabled": True,
+        "status": "enabled",
+        "profile": profile,
+        "topology": topology,
+        "difficulty_score": round(float(difficulty_score), 4),
+        "effort_level": effort_level,
+        "planner_mode": planner_mode,
+        "planner_tier": planner_tier,
+        "planner_effort": planner_effort,
+        "executor_tier": executor_tier,
+        "executor_model": executor_model,
+        "executor_effort": executor_effort,
+        "reviewer_mode": reviewer_mode,
+        "reviewer_agent": reviewer_agent,
+        "reviewer_tier": reviewer_tier,
+        "reviewer_effort": reviewer_effort,
+        "reviewer_script": reviewer_script,
+        "skips_carbon": skips_carbon,
+        "skips_opus": skips_opus,
+        "tab_per_wave_effort": tab_per_wave,
+        "cod_budget": cod_budget,
+        "cod_budget_directive": cod_directive,
+        "cli_effort_hint": f"--effort {effort_level}",
+        "is_read_only": is_read_only,
+        "is_mechanical_edit": is_mechanical_edit,
+        "adaptive_enabled": adaptive_enabled,
+        "adaptive_bypassed": adaptive_bypassed,
+        "override_reason": override_reason,
+        "safety_triggers": safety_triggers,
+        "safety_floor_applied": safety_floor_applied,
+        "laya_blended": laya_blended,
+    }
+
+
+def _resolve_adaptive_effort_flag(config: dict[str, object] | None = None) -> bool:
+    env_val = os.environ.get("ASW_ADAPTIVE_EFFORT_ENABLED")
+    if env_val is not None:
+        s = env_val.strip().lower()
+        if s in ("0", "false", "no", "off"):
+            return False
+        if s in ("1", "true", "yes", "on"):
+            return True
+    cfg = config if config is not None else load_decision_config()
+    return bool(cfg.get("adaptive_effort_enabled", True))
+
+
+def compute_effort_and_topology(
+    prompt: str,
+    *,
+    execution_mode: str = "mode_3",
+    recommended_command: str = "asw-loop",
+    is_consultation: bool = False,
+    auto_subskills: list[str] | None = None,
+    selected_skills: list[str] | None = None,
+    requires_gui_verification: bool = False,
+    laya_score: float | None = None,
+    laya_noul: float | None = None,
+    laya_active: bool = False,
+    adaptive_effort_enabled: bool | None = None,
+    router_enabled: bool = True,
+) -> dict[str, object]:
+    """Compute difficulty-aware effort profile (C0_NANO..C3_FRONTIER), topology, and model/effort hints."""
+    if not router_enabled:
+        return {
+            "enabled": False,
+            "status": "disabled",
+            "profile": "disabled",
+            "topology": "disabled",
+            "difficulty_score": 0.0,
+            "effort_level": "disabled",
+            "planner_mode": "disabled",
+            "planner_tier": None,
+            "executor_tier": "disabled",
+            "executor_model": "disabled",
+            "executor_effort": "disabled",
+            "reviewer_mode": "disabled",
+            "reviewer_agent": None,
+            "reviewer_tier": None,
+            "reviewer_effort": None,
+            "adaptive_enabled": False,
+            "adaptive_bypassed": False,
+            "override_reason": "decision_router_disabled",
+            "safety_triggers": [],
+            "safety_floor_applied": False,
+            "laya_blended": False,
+        }
+
+    if adaptive_effort_enabled is None:
+        adaptive_flag = _resolve_adaptive_effort_flag()
+    else:
+        adaptive_flag = bool(adaptive_effort_enabled)
+
+    raw = prompt if isinstance(prompt, str) else ""
+    trimmed = raw.strip()
+    stripped = _strip_ignored_regions(trimmed)
+
+    is_xhigh_escape = bool(stripped and _XHIGH_CMD_RE.search(stripped))
+    if is_xhigh_escape:
+        return _build_profile_payload(
+            profile="C3_FRONTIER",
+            effort_level="xhigh",
+            difficulty_score=1.0,
+            is_read_only=False,
+            is_mechanical_edit=False,
+            adaptive_enabled=adaptive_flag,
+            adaptive_bypassed=True,
+            override_reason="asw_xhigh_legacy_full_high",
+            safety_triggers=_detect_safety_triggers(stripped, execution_mode=execution_mode),
+            safety_floor_applied=False,
+            laya_blended=False,
+        )
+
+    if not adaptive_flag:
+        return _build_profile_payload(
+            profile="C3_FRONTIER",
+            effort_level="high",
+            difficulty_score=1.0,
+            is_read_only=False,
+            is_mechanical_edit=False,
+            adaptive_enabled=False,
+            adaptive_bypassed=True,
+            override_reason="adaptive_effort_disabled_static_high",
+            safety_triggers=_detect_safety_triggers(stripped, execution_mode=execution_mode),
+            safety_floor_applied=False,
+            laya_blended=False,
+        )
+
+    body = _LEADING_SLASH_CMD_RE.sub(" ", stripped, count=1).strip() if stripped else ""
+    clean_body = _OVERRIDE_CLEANUP_RE.sub(" ", body).strip()
+    clean_lower = " ".join(clean_body.lower().split())
+    words = clean_lower.split()
+    word_count = len(words)
+
+    file_refs = set(m.lower() for m in _SPEC_FILE_PATH_RE.findall(clean_body))
+    existing_stems = {Path(ref).stem.lower() for ref in file_refs} | {Path(ref).name.lower() for ref in file_refs}
+    for doc_ref in _NAMED_DOC_REF_RE.findall(clean_body):
+        doc_low = doc_ref.lower()
+        if doc_low not in existing_stems:
+            file_refs.add(doc_low)
+            existing_stems.add(doc_low)
+    file_count = len(file_refs)
+
+    domains_matched = [name for name, pat in _DOMAIN_LAYER_PATTERNS if pat.search(clean_lower)]
+    domain_count = len(domains_matched)
+
+    safety_triggers = _detect_safety_triggers(stripped, execution_mode=execution_mode)
+
+    is_read_only_text = bool(
+        is_consultation
+        or (
+            clean_lower
+            and _READ_ONLY_SUMMARY_RE.search(clean_lower)
+            and domain_count == 0
+            and not _has_action_verb(clean_body, include_soft=False)
+        )
+    )
+    is_mechanical_edit = bool(
+        not is_read_only_text
+        and not safety_triggers
+        and clean_lower
+        and _NANO_MECHANICAL_RE.search(clean_lower)
+        and domain_count == 0
+        and file_count <= 1
+        and word_count <= 18
+        and not requires_gui_verification
+    )
+
+    if not trimmed:
+        structural_score = 0.08
+        is_read_only_text = True
+    elif is_read_only_text:
+        structural_score = 0.08 + (0.03 if file_count >= 1 else 0.0) + (0.03 if word_count > 12 else 0.0)
+    elif execution_mode == "mode_0":
+        structural_score = 0.12
+    elif is_mechanical_edit:
+        structural_score = 0.15 + (0.02 if file_count == 1 else 0.0)
+    else:
+        structural_score = 0.26
+        if file_count == 1:
+            structural_score += 0.04
+        elif file_count == 2:
+            structural_score += 0.09
+        elif file_count == 3:
+            structural_score += 0.15
+        elif file_count >= 4:
+            structural_score += 0.20
+
+        if domain_count == 1:
+            structural_score += 0.06
+        elif domain_count == 2:
+            structural_score += 0.16
+        elif domain_count == 3:
+            structural_score += 0.24
+        elif domain_count >= 4:
+            structural_score += 0.30
+
+        if execution_mode == "mode_3":
+            if domain_count >= 2:
+                structural_score += 0.10
+            elif domain_count == 0 and file_count <= 2 and word_count <= 16:
+                structural_score += 0.05
+            else:
+                structural_score += 0.08
+
+        if requires_gui_verification and domain_count >= 2:
+            structural_score += 0.06
+        elif requires_gui_verification:
+            structural_score += 0.04
+
+        if word_count > 40:
+            structural_score += 0.07
+        elif word_count > 25:
+            structural_score += 0.05
+        elif word_count > 15:
+            structural_score += 0.03
+
+        arch_hits = len(_ARCH_SCALE_RE.findall(clean_lower))
+        if arch_hits > 0:
+            structural_score += min(0.14, 0.05 * arch_hits)
+
+    difficulty_score = max(0.0, min(1.0, structural_score))
+    laya_blended = False
+    if laya_active and (laya_score is not None or laya_noul is not None):
+        if execution_mode in ("mode_3", "mode_5"):
+            mode_signal = 0.50 + 0.48 * min(1.0, max(0.0, float(laya_score))) if laya_score is not None else None
+        elif execution_mode in ("mode_0", "mode_1"):
+            mode_signal = 0.12
+        else:
+            mode_signal = 0.35
+        noul_val = min(1.0, max(0.0, float(laya_noul))) if laya_noul is not None else None
+        if mode_signal is not None and noul_val is not None:
+            laya_complexity = 0.65 * mode_signal + 0.35 * noul_val
+        elif mode_signal is not None:
+            laya_complexity = mode_signal
+        else:
+            laya_complexity = noul_val if noul_val is not None else difficulty_score
+        difficulty_score = max(0.0, min(1.0, 0.70 * difficulty_score + 0.30 * laya_complexity))
+        laya_blended = True
+
+    if safety_triggers:
+        difficulty_score = max(difficulty_score, 0.85)
+
+    if difficulty_score < 0.22:
+        profile = "C0_NANO"
+        effort_level = "low"
+    elif difficulty_score < 0.50:
+        profile = "C1_LIGHT"
+        effort_level = "low" if difficulty_score < 0.35 else "medium"
+    elif difficulty_score < 0.78:
+        profile = "C2_STANDARD"
+        effort_level = "medium" if difficulty_score < 0.68 else "high"
+    else:
+        profile = "C3_FRONTIER"
+        effort_level = "high"
+
+    # Parse user effort / thinking overrides
+    requested_effort: str | None = None
+    override_reason: str | None = None
+    flag_match = _EFFORT_FLAG_RE.search(stripped)
+    if flag_match:
+        requested_effort = flag_match.group(1).lower()
+        override_reason = f"user_effort_{requested_effort}"
+    elif _ULTRATHINK_RE.search(stripped):
+        requested_effort = "xhigh"
+        override_reason = "user_frontier_override"
+    elif _CARBON_OVERRIDE_RE.search(stripped) or _HIGH_THINKING_RE.search(stripped):
+        requested_effort = "high"
+        override_reason = "user_high_thinking_override"
+    elif _LOW_THINKING_RE.search(stripped):
+        requested_effort = "low"
+        override_reason = "user_low_thinking_override"
+
+    safety_floor_applied = False
+    if requested_effort is not None:
+        if requested_effort in ("low", "medium") and safety_triggers:
+            safety_floor_applied = True
+            profile = "C3_FRONTIER"
+            effort_level = "high"
+            override_reason = "safety_floor_blocked_downgrade"
+        elif requested_effort == "xhigh":
+            profile = "C3_FRONTIER"
+            effort_level = "xhigh"
+        elif requested_effort == "high":
+            profile = "C3_FRONTIER"
+            effort_level = "high"
+        elif requested_effort == "medium":
+            if profile == "C0_NANO":
+                profile = "C1_LIGHT"
+            elif profile == "C3_FRONTIER":
+                profile = "C2_STANDARD"
+            effort_level = "medium"
+        elif requested_effort == "low":
+            if profile in ("C2_STANDARD", "C3_FRONTIER"):
+                profile = "C1_LIGHT"
+            effort_level = "low"
+
+    return _build_profile_payload(
+        profile=profile,
+        effort_level=effort_level,
+        difficulty_score=difficulty_score,
+        is_read_only=is_read_only_text,
+        is_mechanical_edit=is_mechanical_edit,
+        adaptive_enabled=True,
+        adaptive_bypassed=False,
+        override_reason=override_reason,
+        safety_triggers=safety_triggers,
+        safety_floor_applied=safety_floor_applied,
+        laya_blended=laya_blended,
+    )
+
+
 def _is_question_framed(stripped_text: str) -> bool:
     lower = stripped_text.strip().lower()
     if not lower:
@@ -1495,6 +2030,9 @@ class DecisionRouter:
             enabled=self.enabled,
         )
 
+    def _is_adaptive_effort_enabled(self) -> bool:
+        return _resolve_adaptive_effort_flag(self.config)
+
     def route_prompt(self, prompt: str) -> dict[str, object]:
         """Route a user prompt into Mode 0-5, Quad-Model Tier, GUI gate, and subagent requirements."""
         if not self.enabled:
@@ -1519,6 +2057,7 @@ class DecisionRouter:
                 "recommended_tier": "disabled",
                 "clarification_gate": assess_clarification_need(prompt, enabled=False),
                 "reference_recon": detect_reference_product_intent(prompt, enabled=False),
+                "effort_routing": compute_effort_and_topology(prompt, router_enabled=False),
                 "device_info": self.device_info,
             }
 
@@ -1539,6 +2078,7 @@ class DecisionRouter:
 
         trimmed = prompt.strip()
         stripped = _strip_ignored_regions(trimmed)
+        has_xhigh = _XHIGH_CMD_RE.search(stripped) is not None
 
         # M1: Leading command priority + quoted command immunity (ignoring path substrings like foo/asw/bar)
         leading_match = _LEADING_SLASH_CMD_RE.match(stripped)
@@ -1664,24 +2204,9 @@ class DecisionRouter:
                     auto_subskills=auto_subskills[:8],
                     prompt_for_skills=trimmed,
                 )
-            else:  # asw / asw-loop
-                if cmd == "asw" and is_q_only and not has_test_gui_mod:
-                    return self._build_decision(
-                        choice="mode_1",
-                        execution_mode="mode_1",
-                        recommended_command="asw-consultation",
-                        is_consultation=True,
-                        recommended_tier="carbon_plan_research",
-                        requires_gui_verification=False,
-                        requires_subagent_plan_wave=False,
-                        answer_confidence=1.0,
-                        noul=0.15,
-                        auto_subskills=[],
-                        prompt_for_skills=trimmed,
-                    )
-
-                gui_info = _detect_gui_intent(eval_text)
-                auto_subskills = select_auto_subskills(eval_text)
+            elif "xhigh" in cmd:
+                gui_info = _detect_gui_intent(eval_text, force_action_context=True)
+                auto_subskills = select_auto_subskills(eval_text, force_action_context=True)
                 req_gui = bool(gui_info["requires_gui_verification"]) or has_test_gui_mod
                 if req_gui and "asw-test-gui" not in auto_subskills:
                     auto_subskills = [*auto_subskills, "asw-test-gui"]
@@ -1698,6 +2223,61 @@ class DecisionRouter:
                     auto_subskills=auto_subskills[:8],
                     prompt_for_skills=trimmed,
                 )
+            else:  # asw / asw-loop
+                if cmd == "asw" and is_q_only and not has_test_gui_mod and not has_xhigh:
+                    return self._build_decision(
+                        choice="mode_1",
+                        execution_mode="mode_1",
+                        recommended_command="asw-consultation",
+                        is_consultation=True,
+                        recommended_tier="carbon_plan_research",
+                        requires_gui_verification=False,
+                        requires_subagent_plan_wave=False,
+                        answer_confidence=1.0,
+                        noul=0.15,
+                        auto_subskills=[],
+                        prompt_for_skills=trimmed,
+                    )
+
+                gui_info = _detect_gui_intent(eval_text, force_action_context=has_xhigh)
+                auto_subskills = select_auto_subskills(eval_text, force_action_context=has_xhigh)
+                req_gui = bool(gui_info["requires_gui_verification"]) or has_test_gui_mod
+                if req_gui and "asw-test-gui" not in auto_subskills:
+                    auto_subskills = [*auto_subskills, "asw-test-gui"]
+                return self._build_decision(
+                    choice="mode_3",
+                    execution_mode="mode_3",
+                    recommended_command="asw-loop",
+                    is_consultation=False,
+                    recommended_tier="carbon_plan_research",
+                    requires_gui_verification=req_gui,
+                    requires_subagent_plan_wave=True,
+                    answer_confidence=1.0,
+                    noul=0.85 if req_gui else 0.3,
+                    auto_subskills=auto_subskills[:8],
+                    prompt_for_skills=trimmed,
+                )
+
+        if has_xhigh:
+            has_test_gui_mod = _TEST_GUI_MODIFIER_RE.search(stripped) is not None
+            gui_info = _detect_gui_intent(stripped, force_action_context=True)
+            auto_subskills = select_auto_subskills(stripped, force_action_context=True)
+            req_gui = bool(gui_info["requires_gui_verification"]) or has_test_gui_mod
+            if req_gui and "asw-test-gui" not in auto_subskills:
+                auto_subskills = [*auto_subskills, "asw-test-gui"]
+            return self._build_decision(
+                choice="mode_3",
+                execution_mode="mode_3",
+                recommended_command="asw-loop",
+                is_consultation=False,
+                recommended_tier="carbon_plan_research",
+                requires_gui_verification=req_gui,
+                requires_subagent_plan_wave=True,
+                answer_confidence=1.0,
+                noul=0.85 if req_gui else 0.3,
+                auto_subskills=auto_subskills[:8],
+                prompt_for_skills=trimmed,
+            )
 
         # M2: Implicit multi-step / UI feature prompts & Mode 1 consultation (Bilingual CZ / EN)
         lower = stripped.lower()
@@ -1987,6 +2567,20 @@ class DecisionRouter:
                             base_decision["selected_skills"] = [
                                 s for s in base_decision["selected_skills"] if s != "rea-reference-recon"
                             ]
+                    base_decision["effort_routing"] = compute_effort_and_topology(
+                        prompt,
+                        execution_mode=choice,
+                        recommended_command=str(base_decision.get("recommended_command", "asw-loop")),
+                        is_consultation=bool(base_decision.get("is_consultation", False)),
+                        auto_subskills=base_decision.get("auto_subskills") if isinstance(base_decision.get("auto_subskills"), list) else [],
+                        selected_skills=base_decision.get("selected_skills") if isinstance(base_decision.get("selected_skills"), list) else [],
+                        requires_gui_verification=bool(base_decision.get("requires_gui_verification", False)),
+                        laya_score=conf,
+                        laya_noul=gui_noul,
+                        laya_active=True,
+                        adaptive_effort_enabled=self._is_adaptive_effort_enabled(),
+                        router_enabled=self.enabled,
+                    )
         except Exception:
             pass
         return base_decision
@@ -2381,6 +2975,18 @@ class DecisionRouter:
             auto_subskills=deduped_auto,
         )
 
+        effort_routing = compute_effort_and_topology(
+            prompt_for_skills or "",
+            execution_mode=execution_mode,
+            recommended_command=recommended_command,
+            is_consultation=is_consultation,
+            auto_subskills=deduped_auto,
+            selected_skills=selected_skills,
+            requires_gui_verification=requires_gui_verification,
+            adaptive_effort_enabled=self._is_adaptive_effort_enabled(),
+            router_enabled=self.enabled,
+        )
+
         return {
             "enabled": True,
             "status": "enabled",
@@ -2400,6 +3006,7 @@ class DecisionRouter:
             "selected_skills": selected_skills,
             "clarification_gate": clarification_gate,
             "reference_recon": reference_recon,
+            "effort_routing": effort_routing,
             "opt_tokens": 0.0,
             "device_info": self.device_info,
             "backend": "system1_calibrated_fallback",
@@ -2786,7 +3393,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="System 1 Decision Router (Laya + Calibrated Fallback)")
     parser.add_argument(
         "--mode",
-        choices=["preflight", "predict", "route-prompt", "select-skills", "triage-finding", "classify-scope", "judge-loop"],
+        choices=["preflight", "predict", "route-prompt", "route-effort", "select-skills", "triage-finding", "classify-scope", "judge-loop"],
         default="route-prompt",
     )
     parser.add_argument("--text", "--prompt", dest="text", type=str, default="", help="Input prompt or finding text")
@@ -2879,6 +3486,16 @@ def main(argv: list[str] | None = None) -> int:
         out = router.preflight()
     elif args.mode == "route-prompt":
         out = router.route_prompt(raw_input_text)
+    elif args.mode == "route-effort":
+        routed = router.route_prompt(raw_input_text)
+        er = routed.get("effort_routing")
+        out = dict(er) if isinstance(er, dict) else {}
+        out.setdefault("execution_mode", routed.get("execution_mode"))
+        out.setdefault("recommended_command", routed.get("recommended_command"))
+        out.setdefault("is_consultation", routed.get("is_consultation"))
+        out.setdefault("recommended_tier", routed.get("recommended_tier"))
+        out.setdefault("backend", routed.get("backend"))
+        out.setdefault("device_info", routed.get("device_info"))
     elif args.mode == "select-skills":
         out = {"selected_skills": router.select_skills(raw_input_text, max_skills=args.max_skills)}
     elif args.mode == "triage-finding":

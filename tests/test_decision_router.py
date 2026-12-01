@@ -1883,6 +1883,356 @@ class TestDecisionRouter(unittest.TestCase):
         self.assertIn("Linear", cli_out["reference_recon"]["targets"])
         self.assertIn("rea-reference-recon", cli_out["auto_subskills"])
 
+    # --- Adaptive Effort, 4-Profile Topology & asw_xhigh Escape Hatch (M1-M5) ---
+    def test_adaptive_m1_c0_nano_doc_typo_rename(self):
+        """M1: C0_NANO (<0.22) routes read-only summaries to flash_lite and mechanical edits to flash + CoD low."""
+        read_only_prompts = (
+            "Summarize README.md",
+            "Co dělá tato funkce?",
+            "/asw Explain how memory_manager.py indexes projects",
+        )
+        for prompt in read_only_prompts:
+            with self.subTest(kind="read_only", prompt=prompt):
+                res = self.router.route_prompt(prompt)
+                er = res["effort_routing"]
+                self.assertEqual(er["profile"], "C0_NANO")
+                self.assertEqual(er["topology"], "solo_fast")
+                self.assertLess(er["difficulty_score"], 0.22)
+                self.assertIsNone(er["planner_tier"])
+                self.assertEqual(er["executor_tier"], "Gemini 4 Hydrogen (Low)")
+                self.assertEqual(er["executor_model"], "flash_lite")
+                self.assertEqual(er["reviewer_mode"], "deterministic_only")
+                self.assertEqual(er["effort_level"], "low")
+
+        mechanical_prompts = (
+            "Fix typo in README",
+            "/asw Fix typo in README",
+            "Rename variable foo_bar to baz_qux in utils.py",
+        )
+        for prompt in mechanical_prompts:
+            with self.subTest(kind="mechanical_edit", prompt=prompt):
+                res = self.router.route_prompt(prompt)
+                er = res["effort_routing"]
+                self.assertEqual(er["profile"], "C0_NANO")
+                self.assertEqual(er["topology"], "solo_fast")
+                self.assertLess(er["difficulty_score"], 0.22)
+                self.assertIsNone(er["planner_tier"])
+                self.assertEqual(er["executor_tier"], "Gemini 4 Hydrogen (Low)")
+                self.assertEqual(er["executor_model"], "flash")
+                self.assertEqual(er["cod_budget"], "low")
+                self.assertEqual(er["reviewer_mode"], "deterministic_only")
+                self.assertEqual(er["effort_level"], "low")
+
+        # Negative boundary: multi-layer feature must NOT drop to C0_NANO
+        complex_er = self.router.route_prompt("Implement REST API endpoint and Postgres migration")["effort_routing"]
+        self.assertNotEqual(complex_er["profile"], "C0_NANO")
+        self.assertGreaterEqual(complex_er["difficulty_score"], 0.22)
+
+    def test_adaptive_m2_c1_light_bounded_tasks(self):
+        """M2: C1_LIGHT (0.22 <= d < 0.50) uses inline_compact, Hydrogen low/med, and Neon Low asw-reviewer-lite."""
+        light_prompts = (
+            "Fix off-by-one bug in parser.py",
+            "Add --verbose CLI flag to cli.py and update unit test",
+            "Write unit tests for string_utils.py",
+            "Refactor helper function in helpers.py",
+        )
+        for prompt in light_prompts:
+            with self.subTest(prompt=prompt):
+                res = self.router.route_prompt(prompt)
+                er = res["effort_routing"]
+                self.assertGreaterEqual(er["difficulty_score"], 0.22)
+                self.assertLess(er["difficulty_score"], 0.50)
+                self.assertEqual(er["profile"], "C1_LIGHT")
+                self.assertEqual(er["topology"], "exec_plus_light_opponent")
+                self.assertEqual(er["planner_mode"], "inline_compact")
+                self.assertTrue(er["skips_carbon"])
+                self.assertTrue(er["skips_opus"])
+                self.assertIn(er["executor_effort"], ("low", "medium"))
+                self.assertEqual(er["reviewer_agent"], "asw-reviewer-lite")
+                self.assertEqual(er["reviewer_tier"], "Gemini 4 Neon (Low)")
+                self.assertEqual(er["reviewer_effort"], "low")
+
+    def test_adaptive_m3_c2_standard_multi_file_mode3(self):
+        """M3: C2_STANDARD (0.50 <= d < 0.78) uses lean_quad_swarm with Neon High + TAB + invoke_opus_reviewer.py."""
+        std_prompts = (
+            "Implement user profile feature across database schema, REST API endpoint, and React UI form",
+            "/asw Add notifications API endpoint with Postgres table and React UI modal",
+        )
+        for prompt in std_prompts:
+            with self.subTest(prompt=prompt):
+                res = self.router.route_prompt(prompt)
+                er = res["effort_routing"]
+                self.assertGreaterEqual(er["difficulty_score"], 0.50)
+                self.assertLess(er["difficulty_score"], 0.78)
+                self.assertEqual(er["profile"], "C2_STANDARD")
+                self.assertEqual(er["topology"], "lean_quad_swarm")
+                self.assertEqual(er["planner_tier"], "Gemini 4 Neon (High)")
+                self.assertTrue(er["tab_per_wave_effort"])
+                self.assertEqual(er["reviewer_tier"], "Gemini 4 Neon (High)")
+                self.assertEqual(er["reviewer_script"], "invoke_opus_reviewer.py")
+
+    def test_adaptive_m4_c3_frontier_safety_and_laya_blend(self):
+        """M4: Safety triggers, Mode 5, d>=0.78, and active Laya score/noul blend route to C3_FRONTIER."""
+        safety_prompts = (
+            "Fix typo in JWT validation inside auth_jwt.py",
+            "Add RBAC permission check and rotate API secrets",
+            "Fix race condition and deadlock with async-lock in worker.py",
+            "Update financial portfolio CVaR and Sharpe backtest ML math",
+            "Run destructive migration dropping legacy orders table",
+            "/asw-goal orchestrate multi-phase migration program",
+        )
+        for prompt in safety_prompts:
+            with self.subTest(prompt=prompt):
+                res = self.router.route_prompt(prompt)
+                er = res["effort_routing"]
+                self.assertEqual(er["profile"], "C3_FRONTIER")
+                self.assertEqual(er["topology"], "full_quad_frontier")
+                self.assertEqual(er["planner_tier"], "Gemini 4 Carbon (High)")
+                self.assertIn(er["executor_effort"], ("high", "xhigh"))
+                self.assertEqual(er["reviewer_tier"], "Gemini 4 Neon (High) + Claude Opus 5.5")
+                self.assertGreaterEqual(er["difficulty_score"], 0.78)
+
+        # High structural complexity without explicit safety keyword -> d >= 0.78 -> C3_FRONTIER
+        high_complex = (
+            "Architect distributed event-sourced platform across PostgreSQL schema migrations, "
+            "Kubernetes Helm deployment, Terraform IaC, FastAPI GraphQL gateway, and React dashboard with Playwright e2e"
+        )
+        er_high = self.router.route_prompt(high_complex)["effort_routing"]
+        self.assertEqual(er_high["profile"], "C3_FRONTIER")
+        self.assertGreaterEqual(er_high["difficulty_score"], 0.78)
+
+        # Laya score/noul blend when active promotes borderline C2_STANDARD prompt to C3_FRONTIER
+        borderline_prompt = "Build analytics API endpoint with Postgres storage, Docker container, and React UI chart"
+        offline_er = self.router.route_prompt(borderline_prompt)["effort_routing"]
+        self.assertEqual(offline_er["profile"], "C2_STANDARD")
+
+        daemon_router = decision_router.DecisionRouter(
+            server_url="http://127.0.0.1:18765",
+            enable_inproc=False,
+            config={"enabled": True, "use_daemon": True, "compact_question_schema": False},
+        )
+        fake_laya_body = json.dumps({
+            "answers": {
+                "execution_mode": {
+                    "choice": "mode_3",
+                    "answer_confidence": 0.98,
+                    "probabilities": {"mode_3": 0.98, "mode_2": 0.02},
+                },
+                "requires_gui_verification": {"noul": 0.96},
+            },
+            "routing": {"source": "daemon"},
+        }).encode("utf-8")
+
+        class _FakeLayaResp:
+            status = 200
+            def __enter__(self_r): return self_r
+            def __exit__(self_r, *args): return False
+            def read(self_r): return fake_laya_body
+
+        with mock.patch("urllib.request.urlopen", return_value=_FakeLayaResp()):
+            laya_res = daemon_router.route_prompt(borderline_prompt)
+        self.assertEqual(laya_res["backend"], "laya_daemon")
+        self.assertTrue(laya_res["effort_routing"]["laya_blended"])
+        self.assertGreater(laya_res["effort_routing"]["difficulty_score"], offline_er["difficulty_score"])
+        self.assertEqual(laya_res["effort_routing"]["profile"], "C3_FRONTIER")
+
+    def test_adaptive_m5_xhigh_escape_overrides_toggle_and_cli(self):
+        """M5: asw_xhigh forms lock C3_FRONTIER/xhigh even on trivial/question prompts; overrides, safety floor, toggle=0, CLI, and mirrors."""
+        import importlib.util
+        import os
+
+        xhigh_prompts = (
+            "asw_xhigh fix typo in README",
+            "/asw_xhigh fix typo in README",
+            "asw-xhigh fix typo in README",
+            "/asw-xhigh fix typo in README",
+            "swarmwork_xhigh fix typo in README",
+            "swarmwork-xhigh fix typo in README",
+            "asw xhigh fix typo in README",
+            "fix typo in README --xhigh",
+            "asw_xhigh explain how caching works?",
+        )
+        for prompt in xhigh_prompts:
+            with self.subTest(xhigh_prompt=prompt):
+                res = self.router.route_prompt(prompt)
+                self.assertFalse(res["is_consultation"])
+                er = res["effort_routing"]
+                self.assertEqual(er["profile"], "C3_FRONTIER")
+                self.assertEqual(er["topology"], "full_quad_frontier")
+                self.assertEqual(er["effort_level"], "xhigh")
+                self.assertTrue(er["adaptive_bypassed"])
+                self.assertEqual(er["override_reason"], "asw_xhigh_legacy_full_high")
+
+        # Quoted asw_xhigh does NOT trigger bypass
+        quoted_q = self.router.route_prompt('Explain what "asw_xhigh" means?')
+        self.assertTrue(quoted_q["is_consultation"])
+        self.assertFalse(quoted_q["effort_routing"]["adaptive_bypassed"])
+
+        # User effort overrides on non-safety prompts
+        low_ov = self.router.route_prompt("Refactor helper function in helpers.py --effort low")["effort_routing"]
+        self.assertEqual(low_ov["effort_level"], "low")
+        self.assertEqual(low_ov["executor_effort"], "low")
+
+        low_cz = self.router.route_prompt("Oprav helper v parser.py rychle")["effort_routing"]
+        self.assertEqual(low_cz["effort_level"], "low")
+
+        low_think = self.router.route_prompt("Refactor helper function in helpers.py low thinking")["effort_routing"]
+        self.assertEqual(low_think["effort_level"], "low")
+
+        med_ov = self.router.route_prompt("Fix typo in README --effort medium")["effort_routing"]
+        self.assertEqual(med_ov["effort_level"], "medium")
+
+        for hi_prompt in (
+            "Fix bug in parser.py --effort high",
+            "Analyze parser.py deep research",
+            "Refactor parser.py think hard",
+            "Fix bug in parser.py carbon",
+        ):
+            hi_er = self.router.route_prompt(hi_prompt)["effort_routing"]
+            self.assertEqual(hi_er["profile"], "C3_FRONTIER")
+            self.assertEqual(hi_er["effort_level"], "high")
+            self.assertEqual(hi_er["planner_tier"], "Gemini 4 Carbon (High)")
+
+        for xh_prompt in (
+            "Fix bug in parser.py --effort xhigh",
+            "Fix bug in parser.py ultrathink",
+        ):
+            xh_er = self.router.route_prompt(xh_prompt)["effort_routing"]
+            self.assertEqual(xh_er["profile"], "C3_FRONTIER")
+            self.assertEqual(xh_er["effort_level"], "xhigh")
+
+        # Safety floor blocks low overrides
+        for unsafe_low in (
+            "Fix JWT validation in auth_jwt.py --effort low",
+            "Fix race condition deadlock in worker.py low thinking",
+            "Update financial CVaR backtest rychle",
+        ):
+            er_safe = self.router.route_prompt(unsafe_low)["effort_routing"]
+            self.assertEqual(er_safe["profile"], "C3_FRONTIER")
+            self.assertEqual(er_safe["effort_level"], "high")
+            self.assertTrue(er_safe["safety_floor_applied"])
+
+        # Toggle isolation: ASW_ADAPTIVE_EFFORT_ENABLED=0 and config adaptive_effort_enabled=False
+        with mock.patch.dict(os.environ, {"ASW_ADAPTIVE_EFFORT_ENABLED": "0"}):
+            off_router = decision_router.DecisionRouter()
+            off_er = off_router.route_prompt("Fix typo in README")["effort_routing"]
+            self.assertFalse(off_er["adaptive_enabled"])
+            self.assertEqual(off_er["profile"], "C3_FRONTIER")
+            self.assertEqual(off_er["topology"], "full_quad_frontier")
+            self.assertEqual(off_er["effort_level"], "high")
+            self.assertEqual(off_er["planner_tier"], "Gemini 4 Carbon (High)")
+            self.assertEqual(off_er["override_reason"], "adaptive_effort_disabled_static_high")
+
+        cfg_off_router = decision_router.DecisionRouter(
+            config={**decision_router.DEFAULT_DECISION_CONFIG, "adaptive_effort_enabled": False}
+        )
+        cfg_off_er = cfg_off_router.route_prompt("Fix typo in README")["effort_routing"]
+        self.assertFalse(cfg_off_er["adaptive_enabled"])
+        self.assertEqual(cfg_off_er["profile"], "C3_FRONTIER")
+        self.assertEqual(cfg_off_er["effort_level"], "high")
+
+        # CLI --mode route-effort --compact --text "..."
+        script_path = AG_SCRIPTS / "decision_router.py"
+        p_xhigh = subprocess.run(
+            [sys.executable, str(script_path), "--mode", "route-effort", "--compact", "--text", "asw_xhigh fix typo in README"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        self.assertNotIn("\n", p_xhigh.stdout.strip())
+        d_xhigh = json.loads(p_xhigh.stdout.strip())
+        self.assertEqual(d_xhigh["profile"], "C3_FRONTIER")
+        self.assertEqual(d_xhigh["topology"], "full_quad_frontier")
+        self.assertEqual(d_xhigh["effort_level"], "xhigh")
+        self.assertTrue(d_xhigh["adaptive_bypassed"])
+        self.assertEqual(d_xhigh["override_reason"], "asw_xhigh_legacy_full_high")
+
+        p_nano = subprocess.run(
+            [sys.executable, str(script_path), "--mode", "route-effort", "--compact", "--text", "Fix typo in README"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        d_nano = json.loads(p_nano.stdout.strip())
+        self.assertEqual(d_nano["profile"], "C0_NANO")
+        self.assertEqual(d_nano["topology"], "solo_fast")
+        self.assertEqual(d_nano["effort_level"], "low")
+
+        # Mirror parity across core_framework and .antigravity
+        core_bytes = (CORE_SCRIPTS / "decision_router.py").read_bytes()
+        ag_bytes = (AG_SCRIPTS / "decision_router.py").read_bytes()
+        self.assertNotIn(b"\r", core_bytes)
+        self.assertNotIn(b"\r", ag_bytes)
+        self.assertEqual(core_bytes, ag_bytes)
+
+        spec = importlib.util.spec_from_file_location("mirror_er_core", str(CORE_SCRIPTS / "decision_router.py"))
+        assert spec is not None and spec.loader is not None
+        core_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(core_mod)
+        self.assertEqual(
+            core_mod.compute_effort_and_topology("Fix typo in README")["profile"],
+            "C0_NANO",
+        )
+
+    def test_adaptive_p1_p2_remediation_regressions(self):
+        """P1 & P2: README.md stem dedup -> C0_NANO; carbon filename immunity; --effort medium alignment; standalone empty env + config parity."""
+        import os
+
+        # P1: Extensioned named doc files must not double-count as 2 files
+        for doc_prompt in ("Fix typo in README.md", "Fix typo in docs/README.md", "Fix typo in CHANGELOG.md"):
+            with self.subTest(doc_prompt=doc_prompt):
+                er = self.router.route_prompt(doc_prompt)["effort_routing"]
+                self.assertEqual(er["profile"], "C0_NANO")
+                self.assertLess(er["difficulty_score"], 0.22)
+                self.assertTrue(er["is_mechanical_edit"])
+                self.assertEqual(er["executor_model"], "flash")
+
+        # P2a: Filenames/paths containing 'carbon' must NOT trigger Carbon model override
+        for non_override in (
+            "Fix bug in carbon.py",
+            "Refactor helper in src/carbon/module.py",
+            "Update carbon_footprint calculation in utils.py",
+        ):
+            with self.subTest(non_override=non_override):
+                er = self.router.route_prompt(non_override)["effort_routing"]
+                self.assertNotEqual(er["override_reason"], "user_high_thinking_override")
+                self.assertNotEqual(er["profile"], "C3_FRONTIER")
+
+        # P2b: --effort medium on non-safety complex prompt aligns effort_level & executor_effort
+        complex_med_prompt = (
+            "Architect distributed event-sourced platform across PostgreSQL schema migrations, "
+            "Kubernetes Helm deployment, Terraform IaC, FastAPI GraphQL gateway, and React dashboard --effort medium"
+        )
+        er_med = self.router.route_prompt(complex_med_prompt)["effort_routing"]
+        self.assertEqual(er_med["profile"], "C2_STANDARD")
+        self.assertEqual(er_med["effort_level"], "medium")
+        self.assertEqual(er_med["executor_effort"], "medium")
+        self.assertFalse(er_med["safety_floor_applied"])
+
+        # Safety trigger still blocks --effort medium downgrade
+        er_safe_med = self.router.route_prompt("Fix JWT validation in auth_jwt.py --effort medium")["effort_routing"]
+        self.assertEqual(er_safe_med["profile"], "C3_FRONTIER")
+        self.assertEqual(er_safe_med["effort_level"], "high")
+        self.assertEqual(er_safe_med["executor_effort"], "high")
+        self.assertTrue(er_safe_med["safety_floor_applied"])
+
+        # P2c: Standalone compute_effort_and_topology() matches _is_adaptive_effort_enabled() on empty env + config=False
+        with mock.patch.dict(os.environ, {"ASW_ADAPTIVE_EFFORT_ENABLED": ""}):
+            with mock.patch.object(
+                decision_router,
+                "load_decision_config",
+                return_value={**decision_router.DEFAULT_DECISION_CONFIG, "adaptive_effort_enabled": False},
+            ):
+                standalone_off = decision_router.compute_effort_and_topology("Fix typo in README.md")
+                router_off = decision_router.DecisionRouter().route_prompt("Fix typo in README.md")["effort_routing"]
+                self.assertFalse(standalone_off["adaptive_enabled"])
+                self.assertEqual(standalone_off["profile"], "C3_FRONTIER")
+                self.assertEqual(standalone_off["override_reason"], "adaptive_effort_disabled_static_high")
+                self.assertEqual(standalone_off["profile"], router_off["profile"])
+                self.assertEqual(standalone_off["adaptive_enabled"], router_off["adaptive_enabled"])
+
 
 if __name__ == "__main__":
     unittest.main()

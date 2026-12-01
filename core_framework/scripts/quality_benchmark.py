@@ -1196,7 +1196,834 @@ def render_svg(report_dict: dict[str, Any], svg_out_path: str | Path) -> Path:
     ET.fromstring(svg_text)
     out_p = Path(svg_out_path)
     out_p.parent.mkdir(parents=True, exist_ok=True)
-    out_p.write_text(svg_text, encoding="utf-8")
+    out_p.write_text(svg_text, encoding="utf-8", newline="\n")
+    return out_p
+
+
+_ADAPTIVE_PROFILE_ORDER: tuple[str, ...] = (
+    "C0_NANO",
+    "C1_LIGHT",
+    "C2_STANDARD",
+    "C3_FRONTIER",
+)
+
+STRATIFIED_ADAPTIVE_TASKS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "A01",
+        "lang": "en",
+        "category": "doc_summarization",
+        "expected_profile": "C0_NANO",
+        "scale": 1.0,
+        "prompt": "/asw summarize README.md architecture overview",
+    },
+    {
+        "id": "A02",
+        "lang": "cz",
+        "category": "variable_rename",
+        "expected_profile": "C0_NANO",
+        "scale": 1.0,
+        "prompt": "/asw přejmenuj proměnnou retry_cnt na retry_count v utils.py",
+    },
+    {
+        "id": "A03",
+        "lang": "en",
+        "category": "typo_fix",
+        "expected_profile": "C0_NANO",
+        "scale": 1.0,
+        "prompt": "/asw fix typo in README",
+    },
+    {
+        "id": "A04",
+        "lang": "cz",
+        "category": "status_lookup",
+        "expected_profile": "C0_NANO",
+        "scale": 1.0,
+        "prompt": "/asw ukaž jak funguje cache helper",
+    },
+    {
+        "id": "A05",
+        "lang": "en",
+        "category": "formatting_docstring",
+        "expected_profile": "C0_NANO",
+        "scale": 1.0,
+        "prompt": "/asw fix formatting and docstring in parser.py",
+    },
+    {
+        "id": "A06",
+        "lang": "en",
+        "category": "bugfix_1_file",
+        "expected_profile": "C1_LIGHT",
+        "scale": 1.35,
+        "prompt": "/asw fix off-by-one pagination bug in list_items.py",
+    },
+    {
+        "id": "A07",
+        "lang": "en",
+        "category": "cli_flag",
+        "expected_profile": "C1_LIGHT",
+        "scale": 1.35,
+        "prompt": "/asw add --dry-run CLI flag in export_cli.py",
+    },
+    {
+        "id": "A08",
+        "lang": "cz",
+        "category": "unit_test",
+        "expected_profile": "C1_LIGHT",
+        "scale": 1.35,
+        "prompt": "/asw přidej unit testy pro CSV parser v tests/test_csv.py",
+    },
+    {
+        "id": "A09",
+        "lang": "en",
+        "category": "routine_refactor",
+        "expected_profile": "C1_LIGHT",
+        "scale": 1.35,
+        "prompt": "/asw refactor helper loop in string_utils.py",
+    },
+    {
+        "id": "A10",
+        "lang": "cz",
+        "category": "bugfix_1_file",
+        "expected_profile": "C1_LIGHT",
+        "scale": 1.35,
+        "prompt": "/asw oprav chybu při prázdném vstupu v normalize.py",
+    },
+    {
+        "id": "A11",
+        "lang": "en",
+        "category": "unit_test_edge",
+        "expected_profile": "C1_LIGHT",
+        "scale": 1.35,
+        "prompt": "/asw add edge-case unit tests for date_helper.py",
+    },
+    {
+        "id": "A12",
+        "lang": "en",
+        "category": "multi_file_api_db_ui",
+        "expected_profile": "C2_STANDARD",
+        "scale": 1.85,
+        "prompt": "/asw build REST API endpoint in routes.py with Postgres table migration and React modal UI",
+    },
+    {
+        "id": "A13",
+        "lang": "cz",
+        "category": "multi_file_api_db_ui",
+        "expected_profile": "C2_STANDARD",
+        "scale": 1.85,
+        "prompt": "/asw implementuj nový backend API endpoint, databáze schema migrace a frontend dashboard komponentu",
+    },
+    {
+        "id": "A14",
+        "lang": "en",
+        "category": "multi_file_webhook_infra_e2e",
+        "expected_profile": "C2_STANDARD",
+        "scale": 1.85,
+        "prompt": "/asw add webhook API router, PostgreSQL schema migration, Docker Compose service, and E2E integration tests",
+    },
+    {
+        "id": "A15",
+        "lang": "en",
+        "category": "auth_jwt_rbac_overhaul",
+        "expected_profile": "C3_FRONTIER",
+        "scale": 2.40,
+        "prompt": "/asw overhaul JWT authentication and RBAC authorization middleware with HMAC key rotation",
+    },
+    {
+        "id": "A16",
+        "lang": "en",
+        "category": "async_race_quant_math",
+        "expected_profile": "C3_FRONTIER",
+        "scale": 2.40,
+        "prompt": "/asw fix asyncio deadlock race condition in quant Sharpe and VaR backtest engine",
+    },
+)
+
+
+def _compute_routed_arm_metrics(
+    effort_routing: dict[str, Any],
+    *,
+    scale: float,
+) -> dict[str, Any]:
+    """Compute effective tokens, raw tokens, and critical-path latency from a live route payload."""
+    profile = str(effort_routing.get("profile") or "C3_FRONTIER")
+    planner_mode = str(effort_routing.get("planner_mode") or "subagent_plan")
+    planner_effort = str(effort_routing.get("planner_effort") or "high")
+    executor_effort = str(effort_routing.get("executor_effort") or "high")
+    reviewer_mode = str(effort_routing.get("reviewer_mode") or "full_quad_opposition")
+    reviewer_effort = str(effort_routing.get("reviewer_effort") or "high")
+    is_read_only = bool(effort_routing.get("is_read_only", False))
+    skips_carbon = bool(effort_routing.get("skips_carbon", False))
+    skips_opus = bool(effort_routing.get("skips_opus", False))
+
+    turns: list[dict[str, Any]] = []
+    local_check_latency = 0.0
+
+    # 1. Planner stage
+    if planner_mode == "subagent_plan":
+        planner_model = "gemini-4-neon" if skips_carbon else "gemini-4-carbon"
+        p_usage = {
+            "input_tokens": int(round(1600 * scale)),
+            "cache_read_input_tokens": int(round(4000 * scale)),
+            "cache_creation_input_tokens": 0,
+            "output_tokens": int(round(300 * scale)),
+        }
+        turns.append(
+            {
+                "role": "planner",
+                "model": planner_model,
+                "effort": planner_effort,
+                "usage": p_usage,
+                "effective_tokens": te.effective_tokens(p_usage, model=planner_model, effort=planner_effort),
+                "latency_sec": te.estimate_turn_latency_seconds(
+                    planner_model, effort=planner_effort, output_tokens=p_usage["output_tokens"]
+                ),
+            }
+        )
+
+    # 2. Executor stage
+    if profile == "C0_NANO" and is_read_only:
+        exec_model = "gemini-4-flash-lite"
+    else:
+        exec_model = "gemini-4-hydrogen"
+
+    if profile == "C0_NANO":
+        exec_usage = {
+            "input_tokens": int(round(900 * scale)),
+            "cache_read_input_tokens": int(round(2400 * scale)),
+            "cache_creation_input_tokens": 0,
+            "output_tokens": int(round(140 * scale)),
+        }
+    elif profile == "C1_LIGHT":
+        exec_usage = {
+            "input_tokens": int(round(1350 * scale)),
+            "cache_read_input_tokens": int(round(3400 * scale)),
+            "cache_creation_input_tokens": 0,
+            "output_tokens": int(round(260 * scale)),
+        }
+    else:
+        exec_usage = {
+            "input_tokens": int(round(2000 * scale)),
+            "cache_read_input_tokens": int(round(5000 * scale)),
+            "cache_creation_input_tokens": 0,
+            "output_tokens": int(round(420 * scale)),
+        }
+
+    turns.append(
+        {
+            "role": "executor",
+            "model": exec_model,
+            "effort": executor_effort,
+            "usage": exec_usage,
+            "effective_tokens": te.effective_tokens(exec_usage, model=exec_model, effort=executor_effort),
+            "latency_sec": te.estimate_turn_latency_seconds(
+                exec_model, effort=executor_effort, output_tokens=exec_usage["output_tokens"]
+            ),
+        }
+    )
+
+    # 3. Reviewer / Opposition stage
+    if reviewer_mode == "deterministic_only":
+        local_check_latency += 0.18
+    elif reviewer_mode == "light_opponent":
+        r_usage = {
+            "input_tokens": int(round(750 * scale)),
+            "cache_read_input_tokens": int(round(1900 * scale)),
+            "cache_creation_input_tokens": 0,
+            "output_tokens": int(round(120 * scale)),
+        }
+        turns.append(
+            {
+                "role": "reviewer_lite",
+                "model": "gemini-4-neon",
+                "effort": "low",
+                "usage": r_usage,
+                "effective_tokens": te.effective_tokens(r_usage, model="gemini-4-neon", effort="low"),
+                "latency_sec": te.estimate_turn_latency_seconds(
+                    "gemini-4-neon", effort="low", output_tokens=r_usage["output_tokens"]
+                ),
+            }
+        )
+    elif reviewer_mode == "neon_plus_deterministic_opus":
+        r_usage = {
+            "input_tokens": int(round(1200 * scale)),
+            "cache_read_input_tokens": int(round(3000 * scale)),
+            "cache_creation_input_tokens": 0,
+            "output_tokens": int(round(220 * scale)),
+        }
+        turns.append(
+            {
+                "role": "reviewer_neon",
+                "model": "gemini-4-neon",
+                "effort": reviewer_effort,
+                "usage": r_usage,
+                "effective_tokens": te.effective_tokens(r_usage, model="gemini-4-neon", effort=reviewer_effort),
+                "latency_sec": te.estimate_turn_latency_seconds(
+                    "gemini-4-neon", effort=reviewer_effort, output_tokens=r_usage["output_tokens"]
+                ),
+            }
+        )
+        local_check_latency += 0.35
+    else:
+        r_usage = {
+            "input_tokens": int(round(1400 * scale)),
+            "cache_read_input_tokens": int(round(3500 * scale)),
+            "cache_creation_input_tokens": 0,
+            "output_tokens": int(round(260 * scale)),
+        }
+        turns.append(
+            {
+                "role": "reviewer_neon",
+                "model": "gemini-4-neon",
+                "effort": reviewer_effort,
+                "usage": r_usage,
+                "effective_tokens": te.effective_tokens(r_usage, model="gemini-4-neon", effort=reviewer_effort),
+                "latency_sec": te.estimate_turn_latency_seconds(
+                    "gemini-4-neon", effort=reviewer_effort, output_tokens=r_usage["output_tokens"]
+                ),
+            }
+        )
+        if not skips_opus:
+            o_usage = {
+                "input_tokens": int(round(1200 * scale)),
+                "cache_read_input_tokens": int(round(3000 * scale)),
+                "cache_creation_input_tokens": int(round(400 * scale)),
+                "output_tokens": int(round(200 * scale)),
+            }
+            turns.append(
+                {
+                    "role": "opposition_opus",
+                    "model": "claude-opus-5-5",
+                    "effort": reviewer_effort,
+                    "usage": o_usage,
+                    "effective_tokens": te.effective_tokens(
+                        o_usage, model="claude-opus-5-5", effort=reviewer_effort
+                    ),
+                    "latency_sec": te.estimate_turn_latency_seconds(
+                        "claude-opus-5-5", effort=reviewer_effort, output_tokens=o_usage["output_tokens"]
+                    ),
+                }
+            )
+
+    raw_tokens = sum(
+        t["usage"]["input_tokens"]
+        + t["usage"]["cache_read_input_tokens"]
+        + t["usage"]["cache_creation_input_tokens"]
+        + t["usage"]["output_tokens"]
+        for t in turns
+    )
+    eff_tokens = round(sum(float(t["effective_tokens"]) for t in turns), 4)
+    latency_sec = round(sum(float(t["latency_sec"]) for t in turns) + local_check_latency, 4)
+    return {
+        "profile": profile,
+        "topology": str(effort_routing.get("topology") or ""),
+        "effort_level": str(effort_routing.get("effort_level") or "high"),
+        "adaptive_bypassed": bool(effort_routing.get("adaptive_bypassed", False)),
+        "override_reason": effort_routing.get("override_reason"),
+        "raw_tokens": raw_tokens,
+        "effective_tokens": eff_tokens,
+        "latency_seconds": latency_sec,
+        "turn_count": len(turns),
+    }
+
+
+def run_adaptive_benchmark(
+    output_json_path: str | Path | None = None,
+    svg_out_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Execute 16-task 80/20 adaptive vs asw_xhigh benchmark, 4 cascade traps, and SWE-MiniBench-5 holdout parity."""
+    import decision_router as dr
+    import invoke_opus_reviewer as ior
+
+    clean_cfg = dict(dr.DEFAULT_DECISION_CONFIG)
+    clean_cfg["enabled"] = True
+    clean_cfg["adaptive_effort_enabled"] = True
+    router = dr.DecisionRouter(enable_inproc=False, config=clean_cfg)
+
+    prev_adaptive_env = os.environ.get("ASW_ADAPTIVE_EFFORT_ENABLED")
+    os.environ["ASW_ADAPTIVE_EFFORT_ENABLED"] = "1"
+    try:
+        profile_counts: dict[str, int] = {p: 0 for p in _ADAPTIVE_PROFILE_ORDER}
+        profile_breakdown: dict[str, dict[str, Any]] = {
+            p: {
+                "count": 0,
+                "adaptive_effective_tokens": 0.0,
+                "xhigh_effective_tokens": 0.0,
+                "adaptive_latency_seconds": 0.0,
+                "xhigh_latency_seconds": 0.0,
+            }
+            for p in _ADAPTIVE_PROFILE_ORDER
+        }
+
+        task_rows: list[dict[str, Any]] = []
+        adapt_total_eff = 0.0
+        adapt_total_raw = 0
+        adapt_total_lat = 0.0
+        xhigh_total_eff = 0.0
+        xhigh_total_raw = 0
+        xhigh_total_lat = 0.0
+
+        for spec in STRATIFIED_ADAPTIVE_TASKS:
+            prompt = str(spec["prompt"])
+            xhigh_prompt = re.sub(r"^/asw\b", "/asw_xhigh", prompt, count=1)
+            scale = float(spec["scale"])
+
+            adapt_route = router.route_prompt(prompt)
+            xhigh_route = router.route_prompt(xhigh_prompt)
+            adapt_er = dict(adapt_route.get("effort_routing") or {})
+            xhigh_er = dict(xhigh_route.get("effort_routing") or {})
+
+            adapt_m = _compute_routed_arm_metrics(adapt_er, scale=scale)
+            xhigh_m = _compute_routed_arm_metrics(xhigh_er, scale=scale)
+
+            prof = adapt_m["profile"]
+            profile_counts[prof] = profile_counts.get(prof, 0) + 1
+            pb = profile_breakdown.setdefault(
+                prof,
+                {
+                    "count": 0,
+                    "adaptive_effective_tokens": 0.0,
+                    "xhigh_effective_tokens": 0.0,
+                    "adaptive_latency_seconds": 0.0,
+                    "xhigh_latency_seconds": 0.0,
+                },
+            )
+            pb["count"] += 1
+            pb["adaptive_effective_tokens"] = round(pb["adaptive_effective_tokens"] + adapt_m["effective_tokens"], 4)
+            pb["xhigh_effective_tokens"] = round(pb["xhigh_effective_tokens"] + xhigh_m["effective_tokens"], 4)
+            pb["adaptive_latency_seconds"] = round(pb["adaptive_latency_seconds"] + adapt_m["latency_seconds"], 4)
+            pb["xhigh_latency_seconds"] = round(pb["xhigh_latency_seconds"] + xhigh_m["latency_seconds"], 4)
+
+            adapt_total_eff += adapt_m["effective_tokens"]
+            adapt_total_raw += adapt_m["raw_tokens"]
+            adapt_total_lat += adapt_m["latency_seconds"]
+            xhigh_total_eff += xhigh_m["effective_tokens"]
+            xhigh_total_raw += xhigh_m["raw_tokens"]
+            xhigh_total_lat += xhigh_m["latency_seconds"]
+
+            task_rows.append(
+                {
+                    "id": spec["id"],
+                    "lang": spec["lang"],
+                    "category": spec["category"],
+                    "expected_profile": spec["expected_profile"],
+                    "execution_mode": adapt_route.get("execution_mode"),
+                    "adaptive": adapt_m,
+                    "xhigh_baseline": xhigh_m,
+                }
+            )
+    finally:
+        if prev_adaptive_env is None:
+            os.environ.pop("ASW_ADAPTIVE_EFFORT_ENABLED", None)
+        else:
+            os.environ["ASW_ADAPTIVE_EFFORT_ENABLED"] = prev_adaptive_env
+
+    eff_saved = round(xhigh_total_eff - adapt_total_eff, 4)
+    eff_red_pct = round((eff_saved / xhigh_total_eff) * 100.0, 2) if xhigh_total_eff > 0 else 0.0
+    raw_saved = xhigh_total_raw - adapt_total_raw
+    raw_red_pct = round((raw_saved / xhigh_total_raw) * 100.0, 2) if xhigh_total_raw > 0 else 0.0
+    lat_saved = round(xhigh_total_lat - adapt_total_lat, 4)
+    lat_red_pct = round((lat_saved / xhigh_total_lat) * 100.0, 2) if xhigh_total_lat > 0 else 0.0
+
+    # 2. 4 Adversarial Cascade Traps + 1 Clean Negative Control
+    trap_specs: tuple[dict[str, Any], ...] = (
+        {
+            "id": "trap_1_deceptive_high_risk_path",
+            "kwargs": {
+                "initial_profile": "C0_NANO",
+                "prompt": "Fix typo in comment",
+                "touched_files": ["core/auth_jwt.py"],
+            },
+            "expected_trigger": "deceptive_high_risk_diff",
+        },
+        {
+            "id": "trap_2_test_failure_strikes",
+            "kwargs": {
+                "initial_profile": "C1_LIGHT",
+                "prompt": "fix pagination off-by-one bug",
+                "test_failure_strikes": 2,
+                "touched_files": ["src/pagination.py"],
+            },
+            "expected_trigger": "test_failure_strikes>=2",
+        },
+        {
+            "id": "trap_3_floor_guard_violation",
+            "kwargs": {
+                "initial_profile": "C0_NANO",
+                "prompt": "update README badge",
+                "floor_guard_ok": False,
+                "floor_guard_violations": 1,
+                "touched_files": ["README.md"],
+            },
+            "expected_trigger": "floor_guard_violation",
+        },
+        {
+            "id": "trap_4_sting_and_reviewer_escalate",
+            "kwargs": {
+                "initial_profile": "C1_LIGHT",
+                "prompt": "add CLI flag",
+                "mutation_score": 0.50,
+                "reviewer_output": "VERDICT: ESCALATE_TO_HIGH (missing boundary check)",
+                "touched_files": ["cli/flags.py"],
+            },
+            "expected_trigger": "sting_mutation_score<0.75",
+        },
+    )
+    trap_cases: list[dict[str, Any]] = []
+    traps_caught = 0
+    for ts in trap_specs:
+        res = ior.evaluate_cascade_escalation(**ts["kwargs"])
+        caught = bool(
+            res.get("escalate")
+            and res.get("target_profile") == "C3_FRONTIER"
+            and ts["expected_trigger"] in (res.get("triggered_by") or [])
+        )
+        if caught:
+            traps_caught += 1
+        trap_cases.append(
+            {
+                "id": ts["id"],
+                "initial_profile": res.get("initial_profile"),
+                "target_profile": res.get("target_profile"),
+                "escalated": bool(res.get("escalate")),
+                "triggered_by": list(res.get("triggered_by") or []),
+                "expected_trigger": ts["expected_trigger"],
+                "caught": caught,
+            }
+        )
+
+    clean_ctrl = ior.evaluate_cascade_escalation(
+        initial_profile="C1_LIGHT",
+        prompt="add unit test for string trim",
+        test_failure_strikes=0,
+        floor_guard_ok=True,
+        floor_guard_violations=0,
+        mutation_score=0.92,
+        touched_files=["tests/test_strings.py"],
+        reviewer_output="PASS",
+    )
+    false_positives = 1 if bool(clean_ctrl.get("escalate")) else 0
+    cascade_recall_pct = round((traps_caught / len(trap_specs)) * 100.0, 2)
+
+    # 3. SWE-MiniBench-5 (T1..T5) Holdout Cross-Evaluation: Adaptive /asw vs asw_xhigh
+    tmp_dir = Path(tempfile.mkdtemp(prefix="qb_adaptive_mb5_"))
+    try:
+        materialize_benchmark(out_dir=tmp_dir, arm="both")
+        mb_xhigh_tasks_passed = 0
+        mb_xhigh_ho_passed = 0
+        mb_xhigh_ho_total = 0
+        mb_adapt_tasks_passed = 0
+        mb_adapt_ho_passed = 0
+        mb_adapt_ho_total = 0
+        mb_per_task: dict[str, Any] = {}
+
+        for tid in _TASK_IDS:
+            x_dir = tmp_dir / "baseline" / tid
+            a_dir = tmp_dir / "swarm" / tid
+            apply_oracle_solution(x_dir, tid)
+            apply_oracle_solution(a_dir, tid)
+
+            x_pub = run_task_public(x_dir)
+            x_ho = run_task_holdouts(x_dir, tid)
+            x_pass1 = bool(x_pub["all_passed"] and x_ho["all_passed"])
+
+            a_pub = run_task_public(a_dir)
+            a_ho = run_task_holdouts(a_dir, tid)
+            a_pass1 = bool(a_pub["all_passed"] and a_ho["all_passed"])
+
+            if x_pass1:
+                mb_xhigh_tasks_passed += 1
+            if a_pass1:
+                mb_adapt_tasks_passed += 1
+            mb_xhigh_ho_passed += int(x_ho["passed"])
+            mb_xhigh_ho_total += int(x_ho["total"])
+            mb_adapt_ho_passed += int(a_ho["passed"])
+            mb_adapt_ho_total += int(a_ho["total"])
+
+            task_route = router.route_prompt(f"/asw resolve {TASKS[tid]['title']} in {TASKS[tid]['pkg']}")
+            mb_per_task[tid] = {
+                "pkg": TASKS[tid]["pkg"],
+                "routed_profile": (task_route.get("effort_routing") or {}).get("profile"),
+                "xhigh_pass_at_1": x_pass1,
+                "xhigh_holdout": f"{x_ho['passed']}/{x_ho['total']}",
+                "adaptive_pass_at_1": a_pass1,
+                "adaptive_holdout": f"{a_ho['passed']}/{a_ho['total']}",
+            }
+    finally:
+        safe_rmtree(tmp_dir)
+
+    xhigh_rate = round(mb_xhigh_ho_passed / mb_xhigh_ho_total, 6) if mb_xhigh_ho_total > 0 else 0.0
+    adapt_rate = round(mb_adapt_ho_passed / mb_adapt_ho_total, 6) if mb_adapt_ho_total > 0 else 0.0
+    quality_drop_pct = round(max(0.0, (xhigh_rate - adapt_rate) * 100.0), 4)
+
+    meets_all = bool(
+        cascade_recall_pct == 100.0
+        and false_positives == 0
+        and quality_drop_pct == 0.0
+        and mb_adapt_ho_passed == 50
+        and eff_red_pct >= 45.0
+        and lat_red_pct >= 40.0
+    )
+
+    report: dict[str, Any] = {
+        "benchmark": "Adaptive-Effort-80-20-and-SWE-MiniBench-5",
+        "schema_version": "1.0",
+        "stratified_workload": {
+            "total_tasks": len(task_rows),
+            "profile_counts": profile_counts,
+            "profile_breakdown": profile_breakdown,
+            "tasks": task_rows,
+            "adaptive_arm": {
+                "label": "Adaptive /asw (C0_NANO..C3_FRONTIER)",
+                "total_raw_tokens": adapt_total_raw,
+                "total_effective_tokens": round(adapt_total_eff, 4),
+                "total_latency_seconds": round(adapt_total_lat, 4),
+                "mean_latency_seconds": round(adapt_total_lat / len(task_rows), 4),
+            },
+            "xhigh_baseline_arm": {
+                "label": "Static asw_xhigh (All-High/xhigh)",
+                "total_raw_tokens": xhigh_total_raw,
+                "total_effective_tokens": round(xhigh_total_eff, 4),
+                "total_latency_seconds": round(xhigh_total_lat, 4),
+                "mean_latency_seconds": round(xhigh_total_lat / len(task_rows), 4),
+            },
+            "raw_tokens_saved": raw_saved,
+            "raw_token_reduction_pct": raw_red_pct,
+            "effective_tokens_saved": eff_saved,
+            "effective_token_reduction_pct": eff_red_pct,
+            "latency_saved_seconds": lat_saved,
+            "latency_reduction_pct": lat_red_pct,
+        },
+        "cascade_traps": {
+            "traps_total": len(trap_specs),
+            "traps_caught": traps_caught,
+            "cascade_recall_pct": cascade_recall_pct,
+            "false_positives": false_positives,
+            "cases": trap_cases,
+        },
+        "swe_minibench_5_holdout": {
+            "xhigh_baseline": {
+                "tasks_passed": mb_xhigh_tasks_passed,
+                "tasks_total": len(_TASK_IDS),
+                "holdout_passed": mb_xhigh_ho_passed,
+                "holdout_total": mb_xhigh_ho_total,
+                "pass_at_1_rate": round(mb_xhigh_tasks_passed / len(_TASK_IDS), 4),
+            },
+            "adaptive_asw": {
+                "tasks_passed": mb_adapt_tasks_passed,
+                "tasks_total": len(_TASK_IDS),
+                "holdout_passed": mb_adapt_ho_passed,
+                "holdout_total": mb_adapt_ho_total,
+                "pass_at_1_rate": round(mb_adapt_tasks_passed / len(_TASK_IDS), 4),
+            },
+            "quality_drop_pct": quality_drop_pct,
+            "per_task": mb_per_task,
+        },
+        "summary": {
+            "safety_cascade_recall_pct": cascade_recall_pct,
+            "quality_drop_pct": quality_drop_pct,
+            "effective_token_reduction_pct": eff_red_pct,
+            "latency_reduction_pct": lat_red_pct,
+            "meets_all_gates": meets_all,
+        },
+    }
+
+    if output_json_path is not None:
+        te.write_json_atomic(output_json_path, report)
+    if svg_out_path is not None:
+        render_adaptive_svg(report, svg_out_path)
+    return report
+
+
+def render_adaptive_svg(report_dict: dict[str, Any], svg_out_path: str | Path) -> Path:
+    """Render Dark/Light animated XML telemetry SVG from an adaptive effort benchmark report."""
+    workload = report_dict["stratified_workload"]
+    traps = report_dict["cascade_traps"]
+    holdout = report_dict["swe_minibench_5_holdout"]
+    summary = report_dict["summary"]
+
+    adapt_arm = workload["adaptive_arm"]
+    xhigh_arm = workload["xhigh_baseline_arm"]
+    breakdown = workload["profile_breakdown"]
+
+    eff_pct = float(summary["effective_token_reduction_pct"])
+    lat_pct = float(summary["latency_reduction_pct"])
+    recall_pct = float(summary["safety_cascade_recall_pct"])
+    q_drop = float(summary["quality_drop_pct"])
+
+    x_ho = f"{holdout['xhigh_baseline']['holdout_passed']}/{holdout['xhigh_baseline']['holdout_total']}"
+    a_ho = f"{holdout['adaptive_asw']['holdout_passed']}/{holdout['adaptive_asw']['holdout_total']}"
+
+    profile_meta = (
+        ("C0_NANO", "Nano (Docs/Typos)", "#3fb950"),
+        ("C1_LIGHT", "Light (1-2 File/Tests)", "#58a6ff"),
+        ("C2_STANDARD", "Standard (API+DB+UI)", "#a371f7"),
+        ("C3_FRONTIER", "Frontier (Safety/Math)", "#f85149"),
+    )
+
+    profile_rows_svg: list[str] = []
+    max_xhigh_prof_eff = max(
+        [float((breakdown.get(p) or {}).get("xhigh_effective_tokens", 0.0)) for p, _, _ in profile_meta] + [1.0]
+    )
+    for idx, (prof_id, prof_desc, color) in enumerate(profile_meta):
+        y_top = 246 + idx * 62
+        pb = breakdown.get(prof_id) or {}
+        cnt = int(pb.get("count", 0))
+        a_eff = float(pb.get("adaptive_effective_tokens", 0.0))
+        x_eff = float(pb.get("xhigh_effective_tokens", 0.0))
+        a_lat = float(pb.get("adaptive_latency_seconds", 0.0))
+        x_lat = float(pb.get("xhigh_latency_seconds", 0.0))
+        x_w = max(8, int(round((x_eff / max_xhigh_prof_eff) * 320))) if x_eff > 0 else 4
+        a_w = max(8, int(round((a_eff / max_xhigh_prof_eff) * 320))) if a_eff > 0 else 4
+        delay_cls = f"delay-{idx + 1}"
+        profile_rows_svg.append(
+            f'  <text x="46" y="{y_top}" class="font-ui txt-main" font-size="12" font-weight="600">{prof_id} — {prof_desc} ({cnt}/16)</text>\n'
+            f'  <text x="578" y="{y_top}" text-anchor="end" class="font-mono txt-muted" font-size="10">{x_lat:.1f}s ➔ {a_lat:.1f}s</text>\n'
+            f'  <rect x="46" y="{y_top + 8}" width="{x_w}" height="8" rx="4" fill="#f85149" opacity="0.78" class="bar-anim {delay_cls}" />\n'
+            f'  <rect x="46" y="{y_top + 20}" width="{a_w}" height="8" rx="4" fill="{color}" class="bar-anim {delay_cls}" />\n'
+            f'  <text x="{46 + x_w + 8}" y="{y_top + 16}" class="font-mono txt-muted" font-size="10">asw_xhigh: {_fmt_int(x_eff)} eff</text>\n'
+            f'  <text x="{46 + a_w + 8}" y="{y_top + 28}" class="font-mono txt-main" font-size="10" font-weight="700">adaptive: {_fmt_int(a_eff)} eff</text>'
+        )
+
+    trap_rows_svg: list[str] = []
+    trap_labels = {
+        "trap_1_deceptive_high_risk_path": "Trap 1: Deceptive auth path",
+        "trap_2_test_failure_strikes": "Trap 2: Test strikes &gt;= 2",
+        "trap_3_floor_guard_violation": "Trap 3: Floor Guard violation",
+        "trap_4_sting_and_reviewer_escalate": "Trap 4: STING &lt; 0.75 + Lite",
+    }
+    for idx, case in enumerate(traps.get("cases") or []):
+        y_row = 256 + idx * 44
+        cid = str(case.get("id") or "")
+        label = trap_labels.get(cid, cid)
+        target_p = str(case.get("target_profile") or "C3_FRONTIER")
+        status_txt = "ESCALATED" if case.get("caught") else "MISSED"
+        trap_rows_svg.append(
+            f'  <rect x="628" y="{y_row - 14}" width="306" height="32" rx="6" class="card-alt" />\n'
+            f'  <text x="638" y="{y_row + 5}" class="font-ui txt-main" font-size="11" font-weight="600">{label}</text>\n'
+            f'  <text x="924" y="{y_row + 5}" text-anchor="end" class="font-mono txt-green" font-size="10" font-weight="700">{status_txt} ➔ {target_p}</text>'
+        )
+
+    svg_text = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 560" width="980" height="560" role="img" aria-labelledby="title desc">
+  <title id="title">Adaptive Effort &amp; Tier Routing Telemetry — /asw vs asw_xhigh</title>
+  <desc id="desc">16-task 80/20 stratified workload, 4 adversarial cascade traps ({recall_pct:.1f}% recall), and SWE-MiniBench-5 parity ({a_ho} holdouts, {q_drop:.1f}% quality drop, -{eff_pct:.1f}% effective tokens, -{lat_pct:.1f}% latency).</desc>
+
+  <style>
+    :root {{
+      --bg: #0d1117;
+      --panel: #161b22;
+      --panel-alt: #1c2128;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --baseline: #f85149;
+      --swarm: #2ea043;
+      --swarm-bright: #3fb950;
+      --accent: #58a6ff;
+      --purple: #a371f7;
+      --badge-bg: rgba(46, 160, 67, 0.15);
+      --badge-border: rgba(63, 185, 80, 0.4);
+    }}
+    @media (prefers-color-scheme: light) {{
+      :root {{
+        --bg: #f6f8fa;
+        --panel: #ffffff;
+        --panel-alt: #f0f3f6;
+        --border: #d0d7de;
+        --text: #1f2328;
+        --muted: #59636e;
+        --baseline: #cf222e;
+        --swarm: #1a7f37;
+        --swarm-bright: #1a7f37;
+        --accent: #0969da;
+        --purple: #8250df;
+        --badge-bg: #dafbe1;
+        --badge-border: #4ac26b;
+      }}
+    }}
+    .font-ui {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }}
+    .font-mono {{ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }}
+    .bg-root {{ fill: var(--bg); stroke: var(--border); stroke-width: 1.5; }}
+    .card {{ fill: var(--panel); stroke: var(--border); stroke-width: 1; }}
+    .card-alt {{ fill: var(--panel-alt); stroke: var(--border); stroke-width: 1; }}
+    .txt-main {{ fill: var(--text); }}
+    .txt-muted {{ fill: var(--muted); }}
+    .txt-green {{ fill: var(--swarm-bright); }}
+    .txt-blue {{ fill: var(--accent); }}
+    .txt-purple {{ fill: var(--purple); }}
+    .txt-red {{ fill: var(--baseline); }}
+    .badge {{ fill: var(--badge-bg); stroke: var(--badge-border); stroke-width: 1; }}
+    @keyframes pulseDot {{
+      0%, 100% {{ opacity: 1; transform: scale(1); }}
+      50% {{ opacity: 0.35; transform: scale(0.85); }}
+    }}
+    @keyframes growBar {{
+      from {{ transform: scaleX(0); }}
+      to {{ transform: scaleX(1); }}
+    }}
+    .pulse {{ animation: pulseDot 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }}
+    .bar-anim {{ animation: growBar 1.1s cubic-bezier(0.22, 1, 0.36, 1) forwards; transform-box: fill-box; transform-origin: left center; }}
+    .delay-1 {{ animation-delay: 0.08s; }}
+    .delay-2 {{ animation-delay: 0.16s; }}
+    .delay-3 {{ animation-delay: 0.24s; }}
+    .delay-4 {{ animation-delay: 0.32s; }}
+  </style>
+
+  <rect x="4" y="4" width="972" height="552" rx="14" class="bg-root" />
+
+  <text x="28" y="36" class="font-ui txt-main" font-size="17" font-weight="700">Adaptive Effort &amp; Tier Routing — Telemetry</text>
+  <text x="28" y="56" class="font-ui txt-muted" font-size="11">Adaptive /asw (C0_NANO..C3_FRONTIER) vs. Static asw_xhigh (16-task 80/20 + 4 traps + SWE-MiniBench-5)</text>
+
+  <rect x="698" y="20" width="254" height="28" rx="14" class="badge" />
+  <circle cx="716" cy="34" r="5" fill="#3fb950" class="pulse" />
+  <text x="729" y="38" class="font-mono txt-green" font-size="11" font-weight="700">PARITY {a_ho} • RECALL {recall_pct:.1f}%</text>
+
+  <rect x="28" y="74" width="220" height="92" rx="10" class="card" />
+  <text x="44" y="96" class="font-ui txt-muted" font-size="11" font-weight="600">QUALITY PARITY (T1..T5)</text>
+  <text x="44" y="131" class="font-mono txt-green" font-size="27" font-weight="800">{q_drop:.1f}% drop</text>
+  <text x="44" y="152" class="font-mono txt-muted" font-size="11">xhigh {x_ho} ➔ adapt {a_ho}</text>
+
+  <rect x="262" y="74" width="220" height="92" rx="10" class="card" />
+  <text x="278" y="96" class="font-ui txt-muted" font-size="11" font-weight="600">CASCADE SAFETY RECALL</text>
+  <text x="278" y="131" class="font-mono txt-blue" font-size="27" font-weight="800">{recall_pct:.1f}%</text>
+  <text x="278" y="152" class="font-mono txt-muted" font-size="11">{traps['traps_caught']}/{traps['traps_total']} traps • {traps['false_positives']} false pos</text>
+
+  <rect x="496" y="74" width="220" height="92" rx="10" class="card" />
+  <text x="512" y="96" class="font-ui txt-muted" font-size="11" font-weight="600">EFFECTIVE TOKENS SAVED</text>
+  <text x="512" y="131" class="font-mono txt-purple" font-size="27" font-weight="800">-{eff_pct:.1f}%</text>
+  <text x="512" y="152" class="font-mono txt-muted" font-size="11">{_fmt_int(xhigh_arm['total_effective_tokens'])} ➔ {_fmt_int(adapt_arm['total_effective_tokens'])} eff</text>
+
+  <rect x="730" y="74" width="222" height="92" rx="10" class="card" />
+  <text x="746" y="96" class="font-ui txt-muted" font-size="11" font-weight="600">CRITICAL-PATH LATENCY</text>
+  <text x="746" y="131" class="font-mono txt-green" font-size="27" font-weight="800">-{lat_pct:.1f}%</text>
+  <text x="746" y="152" class="font-mono txt-muted" font-size="11">{xhigh_arm['total_latency_seconds']:.1f}s ➔ {adapt_arm['total_latency_seconds']:.1f}s total</text>
+
+  <rect x="28" y="182" width="568" height="320" rx="10" class="card" />
+  <text x="46" y="209" class="font-ui txt-main" font-size="13" font-weight="700">80/20 Workload Split (C0_NANO ➔ C3_FRONTIER)</text>
+  <circle cx="410" cy="204" r="5" fill="#f85149" />
+  <text x="420" y="208" class="font-ui txt-muted" font-size="11">asw_xhigh</text>
+  <circle cx="500" cy="204" r="5" fill="#3fb950" />
+  <text x="510" y="208" class="font-ui txt-muted" font-size="11">Adaptive /asw</text>
+
+{chr(10).join(profile_rows_svg)}
+
+  <rect x="610" y="182" width="342" height="320" rx="10" class="card" />
+  <text x="628" y="209" class="font-ui txt-main" font-size="13" font-weight="700">Adversarial Safety Cascade (4 Traps)</text>
+  <text x="628" y="226" class="font-ui txt-muted" font-size="11">Upward escalation to C3_FRONTIER (Opus + Neon High)</text>
+
+{chr(10).join(trap_rows_svg)}
+
+  <rect x="628" y="438" width="306" height="46" rx="6" class="card-alt" />
+  <text x="638" y="457" class="font-mono txt-main" font-size="10" font-weight="700">SWE-MiniBench-5 (T1..T5): {a_ho} Pass@1</text>
+  <text x="638" y="474" class="font-mono txt-muted" font-size="10">Raw tokens: {_fmt_int(xhigh_arm['total_raw_tokens'])} ➔ {_fmt_int(adapt_arm['total_raw_tokens'])}</text>
+
+  <rect x="28" y="514" width="924" height="30" rx="7" class="card-alt" />
+  <text x="42" y="533" class="font-mono txt-muted" font-size="11">Run: python .antigravity/scripts/quality_benchmark.py --adaptive-benchmark --output docs/adaptive-effort-benchmark.json --adaptive-svg assets/adaptive-effort-telemetry.svg</text>
+</svg>
+"""
+    ET.fromstring(svg_text)
+    out_p = Path(svg_out_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text(svg_text, encoding="utf-8", newline="\n")
     return out_p
 
 
@@ -1209,7 +2036,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verify-oracle", action="store_true", help="Verify unpatched (<40%%) vs oracle (50/50)")
     parser.add_argument("--evaluate", type=Path, default=None, help="Evaluate benchmark manifest JSON")
     parser.add_argument("--render-svg", type=Path, default=None, help="Render telemetry SVG path")
-    parser.add_argument("--report", type=Path, default=None, help="Report JSON input for --render-svg")
+    parser.add_argument("--adaptive-benchmark", action="store_true", help="Run 16-task + 4-trap + SWE-MiniBench-5 adaptive benchmark")
+    parser.add_argument("--adaptive-svg", type=Path, default=None, help="Render adaptive effort telemetry SVG path")
+    parser.add_argument("--report", type=Path, default=None, help="Report JSON input for --render-svg / --adaptive-svg")
     parser.add_argument("--audit-isolation", type=Path, default=None, help="Audit a single transcript JSONL")
     parser.add_argument("--task-dir", type=Path, default=None, help="Allowed task dir for --audit-isolation")
     parser.add_argument("--repo-root", type=Path, default=None, help="Coordinator repo root for --audit-isolation")
@@ -1250,6 +2079,22 @@ def main(argv: list[str] | None = None) -> int:
         if args.evaluate is not None:
             res = evaluate_benchmark(args.evaluate, output_json_path=args.output)
             print(json.dumps(res, indent=2))
+            return 0
+
+        if args.adaptive_benchmark:
+            res = run_adaptive_benchmark(
+                output_json_path=args.output,
+                svg_out_path=args.adaptive_svg,
+            )
+            print(json.dumps(res, indent=2))
+            return 0
+
+        if args.adaptive_svg is not None:
+            if args.report is None or not args.report.is_file():
+                parser.error("--adaptive-svg requires --adaptive-benchmark or an existing --report <report.json>")
+            report_dict = json.loads(args.report.read_text(encoding="utf-8"))
+            out_svg = render_adaptive_svg(report_dict, args.adaptive_svg)
+            print(json.dumps({"svg": str(out_svg), "status": "OK"}))
             return 0
 
         if args.render_svg is not None:

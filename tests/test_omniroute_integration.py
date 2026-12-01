@@ -580,6 +580,618 @@ class TestOmniRouteIntegration(unittest.TestCase):
                             state_path=state_path,
                         )
 
+    def test_m6_critical_quota_minimum_detection_and_localized_prompt(self):
+        """M6: <=3% critical quota detection across payload shapes, stale ignoring, and localized prompt."""
+        import time
+
+        og = _load_guard()
+        self.assertEqual(og.DEFAULT_CRITICAL_QUOTA_PCT, 3.0)
+
+        # Antigravity UI exhaustion strings match, normal prose does not
+        self.assertTrue(og.detect_subscription_exhaustion("Your quota has reached the limit for this model."))
+        self.assertTrue(og.detect_subscription_exhaustion("Individual quota reached: please wait for reset."))
+        self.assertFalse(og.detect_subscription_exhaustion("Configure quota schema for billing dashboard"))
+
+        # Multi-shape quota telemetry extraction
+        critical_shapes = [
+            {"model_quota": [{"display_name": "Gemini 4 Carbon", "remaining_percentage": 2.5, "refreshes_in_seconds": 5400}]},
+            {"modelQuota": [{"model": "Gemini 4 Neon", "used_percentage": 97.5}]},
+            {"usage": {"models": [{"name": "G-H", "remainingPercentage": 3.0, "reset_in_seconds": 1800}]}},
+            {"quota": {"five_hour": {"used_percentage": 98.0, "reset_in_seconds": 1800}, "weekly": {"used_percentage": 40.0}}},
+            {"quota": {"5h": {"used_percentage": 50.0}, "1w": {"used_percentage": 97.0}}},
+            {"remaining_pct": 0.0, "ts": int(time.time() * 1000)},
+        ]
+        for shape in critical_shapes:
+            with self.subTest(shape=shape):
+                tel = og.evaluate_quota_telemetry(shape)
+                self.assertTrue(tel["has_telemetry"])
+                self.assertTrue(tel["is_critical"])
+                self.assertFalse(tel["stale"])
+                self.assertLessEqual(tel["remaining_pct"], 3.0)
+
+        # Non-critical > 3.0% and boundary 3.1%
+        for ok_shape in (
+            {"model_quota": [{"display_name": "Gemini 4 Hydrogen", "remaining_percentage": 15.0}]},
+            {"model_quota": [{"display_name": "Gemini 4 Hydrogen", "remaining_percentage": 3.1}]},
+            {"quota": {"five_hour": {"used_percentage": 85.0}}},
+        ):
+            with self.subTest(ok_shape=ok_shape):
+                tel = og.evaluate_quota_telemetry(ok_shape)
+                self.assertTrue(tel["has_telemetry"])
+                self.assertFalse(tel["is_critical"])
+
+        # Env var overrides: ASW_CRITICAL_QUOTA_PCT and ASW_QUOTA_REMAINING_PCT
+        with mock.patch.dict(os.environ, {"ASW_CRITICAL_QUOTA_PCT": "5.0", "ASW_QUOTA_REMAINING_PCT": "4.5"}):
+            tel_env = og.evaluate_quota_telemetry(None)
+            self.assertTrue(tel_env["is_critical"])
+            self.assertEqual(tel_env["remaining_pct"], 4.5)
+            self.assertEqual(tel_env["critical_threshold_pct"], 5.0)
+
+        # Stale snapshot (> 1800s old) must be ignored
+        stale_snap = {
+            "ts": int((time.time() - 2000) * 1000),
+            "remaining_pct": 1.0,
+        }
+        tel_stale = og.evaluate_quota_telemetry(stale_snap)
+        self.assertTrue(tel_stale["stale"])
+        self.assertFalse(tel_stale["is_critical"])
+        self.assertIsNone(tel_stale["remaining_pct"])
+
+        # evaluate_omniroute_fallback + build_consent_prompt critical quota behavior
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            state_path = tmp_path / ".asw" / "state" / "omniroute_consent.json"
+            snap_path = tmp_path / "quota-snap.json"
+            snap_path.write_text(
+                json.dumps({
+                    "ts": int(time.time() * 1000),
+                    "remaining_pct": 2.5,
+                    "reset_in_seconds": 3600,
+                    "model": "G-C (High) 4",
+                }),
+                encoding="utf-8",
+            )
+
+            # Default / English prompt: 100% pure English ("Your quota has reached a critical minimum...")
+            res = og.evaluate_omniroute_fallback(
+                "task-crit-1",
+                quota_snapshot=snap_path,
+                auto_switch=True,
+                state_path=state_path,
+            )
+            self.assertFalse(res["auto_switched"])
+            self.assertFalse(res["reroute_allowed"])
+            self.assertEqual(res["status"], "AWAITING_USER_CONSENT")
+            self.assertTrue(res["critical_quota_detected"])
+            self.assertEqual(res["trigger_reason"], "critical_quota_minimum")
+            self.assertEqual(res["language"], "en")
+            prompt = res["consent_prompt"]
+            self.assertEqual(prompt["language"], "en")
+            self.assertTrue(prompt["question"].startswith("Your quota has reached a critical minimum"))
+            self.assertIn("2.5% remaining", prompt["question"])
+            opt_ids = [o["id"] for o in prompt["options"]]
+            self.assertEqual(opt_ids, ["decline_preserve_privacy", "approve_local_only", "approve_free_cloud"])
+            prompt_json = json.dumps(prompt)
+            self.assertNotIn("Vaše kvóta", prompt_json)
+            self.assertNotIn("zbývá", prompt_json)
+            self.assertIn("Select auto-detected local model", prompt_json)
+            self.assertIn("Enter custom IP address / URL for local model", prompt_json)
+
+            # Czech prompt auto-detection + --lang cs localization
+            res_cs = og.evaluate_omniroute_fallback(
+                "task-crit-cs",
+                quota_snapshot=snap_path,
+                user_prompt="Oprav chybu v přihlášení",
+                state_path=state_path,
+            )
+            self.assertEqual(res_cs["language"], "cs")
+            self.assertTrue(res_cs["consent_prompt"]["question"].startswith("Vaše kvóta dosáhla kritického minima"))
+            self.assertIn("2.5%", res_cs["consent_prompt"]["question"])
+
+            # Non-Czech European prompt falls back to pure English (never Czech)
+            res_es = og.evaluate_omniroute_fallback(
+                "task-crit-es",
+                quota_snapshot=snap_path,
+                user_prompt="Arregla el error de autenticación",
+                state_path=state_path,
+            )
+            self.assertEqual(res_es["language"], "en")
+            self.assertTrue(res_es["consent_prompt"]["question"].startswith("Your quota has reached a critical minimum"))
+            self.assertNotIn("Vaše kvóta", json.dumps(res_es))
+
+            # CLI --check --remaining-pct 2.5 --json (default English)
+            cli_crit = subprocess.run(
+                [
+                    sys.executable,
+                    str(GUARD_SCRIPT),
+                    "--check",
+                    "--remaining-pct",
+                    "2.5",
+                    "--state-path",
+                    str(state_path),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(cli_crit.returncode, 0, cli_crit.stdout + cli_crit.stderr)
+            cli_data = json.loads(cli_crit.stdout)
+            self.assertFalse(cli_data["auto_switched"])
+            self.assertTrue(cli_data["critical_quota_detected"])
+            self.assertEqual(cli_data["trigger_reason"], "critical_quota_minimum")
+            self.assertEqual(cli_data["language"], "en")
+            self.assertTrue(cli_data["consent_prompt"]["question"].startswith("Your quota has reached a critical minimum"))
+            self.assertNotIn("Vaše kvóta", cli_crit.stdout)
+
+            # CLI --check --remaining-pct 2.5 --lang cs --json
+            cli_crit_cs = subprocess.run(
+                [
+                    sys.executable,
+                    str(GUARD_SCRIPT),
+                    "--check",
+                    "--remaining-pct",
+                    "2.5",
+                    "--lang",
+                    "cs",
+                    "--state-path",
+                    str(state_path),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(cli_crit_cs.returncode, 0, cli_crit_cs.stdout + cli_crit_cs.stderr)
+            cli_cs_data = json.loads(cli_crit_cs.stdout)
+            self.assertEqual(cli_cs_data["language"], "cs")
+            self.assertTrue(cli_cs_data["consent_prompt"]["question"].startswith("Vaše kvóta dosáhla kritického minima"))
+
+            # CLI --check --quota-snapshot <path> --json
+            cli_snap = subprocess.run(
+                [
+                    sys.executable,
+                    str(GUARD_SCRIPT),
+                    "--check",
+                    "--quota-snapshot",
+                    str(snap_path),
+                    "--state-path",
+                    str(state_path),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(cli_snap.returncode, 0, cli_snap.stdout + cli_snap.stderr)
+            self.assertTrue(json.loads(cli_snap.stdout)["critical_quota_detected"])
+
+            # Negative CLI: --remaining-pct 25.0 -> critical_quota_detected=False
+            cli_ok = subprocess.run(
+                [
+                    sys.executable,
+                    str(GUARD_SCRIPT),
+                    "--check",
+                    "--remaining-pct",
+                    "25.0",
+                    "--state-path",
+                    str(state_path),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(cli_ok.returncode, 0, cli_ok.stdout + cli_ok.stderr)
+            ok_data = json.loads(cli_ok.stdout)
+            self.assertFalse(ok_data["critical_quota_detected"])
+            self.assertEqual(ok_data["trigger_reason"], "subscription_exhausted")
+
+    def test_m6_statusline_snapshot_hook_preinvocation_and_stop_capture(self):
+        """M6: Statusline writes atomic snapshot, PreInvocation warns on invocationNum >= 1, Stop captures 429."""
+        import time
+
+        scripts_dir = REPO_ROOT / "plugins" / "antigravity-swarm" / "scripts"
+        status_script = scripts_dir / "asw-statusline.mjs"
+        hook_script = scripts_dir / "asw-hook.mjs"
+        stop_script = scripts_dir / "asw-stop-check.mjs"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ws_dir = tmp_path / "ws"
+            (ws_dir / ".asw" / "plans").mkdir(parents=True)
+            (ws_dir / ".asw" / "plans" / "active.md").write_text(
+                "---\nstatus: in-progress\n---\n- [x] Step 1\n- [ ] Step 2\n",
+                encoding="utf-8",
+            )
+            snap_path = tmp_path / "snap" / "quota-snapshot.json"
+            alert_path = tmp_path / "snap" / "alert-state.json"
+
+            base_env = dict(os.environ)
+            base_env["FORCE_COLOR"] = "0"
+            base_env["NO_COLOR"] = "1"
+            base_env["ASW_QUOTA_SNAPSHOT_PATH"] = str(snap_path)
+            base_env["ASW_QUOTA_ALERT_STATE_PATH"] = str(alert_path)
+            base_env.pop("ASW_CRITICAL_QUOTA_PCT", None)
+            base_env.pop("ASW_QUOTA_REMAINING_PCT", None)
+
+            # 1. Statusline renders and persists secret-free snapshot atomically
+            raw_secret = "sk-ant-secret1234567890abcdef"
+            sl_payload = {
+                "model": {"display_name": f"Gemini 4 Carbon (High) {raw_secret}"},
+                "context_window": {"used_percentage": 40, "context_window_size": 1000000},
+                "model_quota": [
+                    {
+                        "display_name": "Gemini 4 Carbon (High)",
+                        "remaining_percentage": 2.5,
+                        "refreshes_in_seconds": 3600,
+                    }
+                ],
+            }
+            sl_res = subprocess.run(
+                ["node", str(status_script)],
+                input=json.dumps(sl_payload),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(sl_res.returncode, 0, sl_res.stderr)
+            self.assertIn("G-C (High) 4", sl_res.stdout)
+            self.assertTrue(snap_path.is_file(), "asw-statusline.mjs must persist quota snapshot")
+            snap_text = snap_path.read_text(encoding="utf-8")
+            self.assertNotIn(raw_secret, snap_text)
+            snap_json = json.loads(snap_text)
+            self.assertEqual(snap_json["remaining_pct"], 2.5)
+            self.assertEqual(snap_json["reset_in_seconds"], 3600)
+
+            # 2. PreInvocation on invocationNum=2 (>1) detects <=3% snapshot and injects English systemMessage + user_markdown
+            hook_turn2 = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 2,
+                    "conversationId": "conv-1",
+                    "cwd": str(ws_dir),
+                    "lastUserInput": "continue implementation",
+                }),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(hook_turn2.returncode, 0, hook_turn2.stderr)
+            turn2_out = json.loads(hook_turn2.stdout)
+            steps2 = turn2_out.get("injectSteps", [])
+            self.assertTrue(any("systemMessage" in s for s in steps2), f"Expected systemMessage in {turn2_out}")
+            sys_obj2 = next(s["systemMessage"] for s in steps2 if "systemMessage" in s)
+            self.assertIn("omniroute_guard.py --discover-local", sys_obj2["systemMessage"])
+            self.assertIn("Present `ask_question` in the user's task language (default English)", sys_obj2["systemMessage"])
+            self.assertIn("Your quota has reached a critical minimum", sys_obj2["systemMessage"])
+            self.assertNotIn("Vaše kvóta", sys_obj2["systemMessage"])
+            user_md2 = sys_obj2.get("metadata", {}).get("user_markdown", "")
+            self.assertTrue(user_md2.startswith("Your quota has reached a critical minimum"), f"Got: {user_md2}")
+            self.assertIn("2.5% remaining", user_md2)
+            self.assertNotIn("Vaše kvóta", user_md2)
+            self.assertEqual(sys_obj2.get("metadata", {}).get("language"), "en")
+
+            # 2b. Czech task prompt triggers Czech user_markdown + --lang cs guidance
+            hook_turn2_cs = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 2,
+                    "conversationId": "conv-1-cs",
+                    "cwd": str(ws_dir),
+                    "lastUserInput": "Oprav chybu v přihlášení",
+                }),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(hook_turn2_cs.returncode, 0, hook_turn2_cs.stderr)
+            sys_obj_cs = next(
+                s["systemMessage"] for s in json.loads(hook_turn2_cs.stdout).get("injectSteps", []) if "systemMessage" in s
+            )
+            self.assertEqual(sys_obj_cs["metadata"]["language"], "cs")
+            self.assertTrue(sys_obj_cs["metadata"]["user_markdown"].startswith("Vaše kvóta dosáhla kritického minima"))
+            self.assertIn("--lang cs", sys_obj_cs["systemMessage"])
+
+            # 3. Same conversationId + same bucket suppresses duplicate alert on turn 3
+            hook_turn3 = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 3,
+                    "conversationId": "conv-1",
+                    "cwd": str(ws_dir),
+                    "lastUserInput": "next step",
+                }),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(hook_turn3.returncode, 0, hook_turn3.stderr)
+            self.assertEqual(json.loads(hook_turn3.stdout), {})
+
+            # 4. PreInvocation on invocationNum=1 with new conversationId emits userMessage + systemMessage
+            hook_turn1 = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 1,
+                    "conversationId": "conv-2",
+                    "cwd": str(ws_dir),
+                    "lastUserInput": "/asw-loop fix bug",
+                    "skipRouter": True,
+                }),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(hook_turn1.returncode, 0, hook_turn1.stderr)
+            turn1_out = json.loads(hook_turn1.stdout)
+            steps1 = turn1_out.get("injectSteps", [])
+            self.assertIn("userMessage", steps1[0])
+            self.assertTrue(any("systemMessage" in s for s in steps1))
+
+            # 5. safeMode suppresses critical quota injection
+            hook_safe = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 2,
+                    "conversationId": "conv-safe",
+                    "safeMode": True,
+                    "cwd": str(ws_dir),
+                }),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(hook_safe.returncode, 0)
+            self.assertEqual(json.loads(hook_safe.stdout), {})
+
+            # 6. Recorded task consent suppresses critical alert for subsequent conversations
+            og = _load_guard()
+            og.record_consent_decision(
+                "conv-consented",
+                "decline_preserve_privacy",
+                state_path=ws_dir / ".asw" / "state" / "omniroute_consent.json",
+            )
+            hook_consented = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 2,
+                    "conversationId": "conv-consented",
+                    "taskId": "conv-consented",
+                    "cwd": str(ws_dir),
+                }),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(hook_consented.returncode, 0)
+            self.assertEqual(json.loads(hook_consented.stdout), {})
+
+            # 7. Stale snapshot (> 30 min old) and healthy snapshot (15%) do not alert
+            snap_path.write_text(
+                json.dumps({"ts": int((time.time() - 2000) * 1000), "remaining_pct": 1.0}),
+                encoding="utf-8",
+            )
+            hook_stale = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({"invocationNum": 2, "conversationId": "conv-stale", "cwd": str(ws_dir)}),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(json.loads(hook_stale.stdout), {})
+
+            snap_path.write_text(
+                json.dumps({"ts": int(time.time() * 1000), "remaining_pct": 15.0}),
+                encoding="utf-8",
+            )
+            hook_ok = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({"invocationNum": 2, "conversationId": "conv-healthy", "cwd": str(ws_dir)}),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(json.loads(hook_ok.stdout), {})
+
+            # 8. asw-stop-check.mjs: ERROR non-quota must NOT write quota checkpoint
+            ckpt_file = ws_dir / ".asw" / "state" / "quota-exhausted-checkpoint.json"
+            stop_non_quota = subprocess.run(
+                ["node", str(stop_script)],
+                input=json.dumps({
+                    "cwd": str(ws_dir),
+                    "fullyIdle": True,
+                    "terminationReason": "ERROR",
+                    "error": "Socket hang up",
+                }),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(stop_non_quota.returncode, 0)
+            self.assertEqual(json.loads(stop_non_quota.stdout), {"decision": ""})
+            self.assertFalse(ckpt_file.exists())
+
+            # 9. asw-stop-check.mjs: ERROR with quota exhaustion writes checkpoint and still outputs {"decision": ""}
+            stop_quota = subprocess.run(
+                ["node", str(stop_script)],
+                input=json.dumps({
+                    "cwd": str(ws_dir),
+                    "fullyIdle": True,
+                    "terminationReason": "ERROR",
+                    "error": "Your quota has reached 0% (429 RESOURCE_EXHAUSTED)",
+                }),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(stop_quota.returncode, 0, stop_quota.stderr)
+            self.assertEqual(json.loads(stop_quota.stdout), {"decision": ""})
+            self.assertTrue(ckpt_file.is_file(), "Stop hook must write quota-exhausted-checkpoint.json on 429")
+            ckpt_data = json.loads(ckpt_file.read_text(encoding="utf-8"))
+            self.assertTrue(ckpt_data["exhaustion_detected"])
+            self.assertTrue(ckpt_data["critical_quota_detected"])
+            self.assertEqual(ckpt_data["remaining_pct"], 0)
+            self.assertEqual(ckpt_data["active_plan"], "active.md")
+
+            # 10. Next PreInvocation picks up quota-exhausted-checkpoint.json (even when snapshot file is absent)
+            snap_path.unlink()
+            hook_after_429 = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 2,
+                    "conversationId": "conv-after-429",
+                    "cwd": str(ws_dir),
+                }),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(hook_after_429.returncode, 0, hook_after_429.stderr)
+            after_out = json.loads(hook_after_429.stdout)
+            after_steps = after_out.get("injectSteps", [])
+            self.assertTrue(any("systemMessage" in s for s in after_steps), f"Expected systemMessage after 429 checkpoint: {after_out}")
+
+    def test_p3_d1_unicode_czech_keyword_lang_metadata_and_active_model_quota(self):
+        """P3 & D1: Unicode Czech boundary ('úkol: zálohuj databázi'), cs-cz env/lang parity, English fallback language='en', and active model quota priority."""
+        import time
+
+        og = _load_guard()
+        scripts_dir = REPO_ROOT / "plugins" / "antigravity-swarm" / "scripts"
+        hook_script = scripts_dir / "asw-hook.mjs"
+
+        # P3b: omniroute_guard cs-cz / cs_cz normalization and English fallback metadata alignment
+        for locale_tag in ("cs-cz", "cs_cz", "cs-CZ", "cz"):
+            self.assertEqual(og.detect_prompt_language(lang=locale_tag), "cs")
+            with mock.patch.dict(os.environ, {"ASW_UI_LANG": locale_tag}):
+                self.assertEqual(og.detect_prompt_language("Continue task"), "cs")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ws_dir = tmp_path / "ws"
+            ws_dir.mkdir(parents=True)
+            state_path = tmp_path / "consent.json"
+            snap_path = tmp_path / "quota-snapshot.json"
+            alert_path = tmp_path / "alert-state.json"
+
+            # Non-CS/EN explicit lang="es" renders English text AND reports language="en"
+            consent_es = og.build_consent_prompt(
+                "t-es",
+                remaining_pct=2.0,
+                critical_quota_detected=True,
+                lang="es",
+            )
+            self.assertEqual(consent_es["language"], "en")
+            self.assertTrue(consent_es["question"].startswith("Your quota has reached a critical minimum"))
+
+            eval_es = og.evaluate_omniroute_fallback("t-es", remaining_pct=2.0, lang="es", state_path=state_path)
+            self.assertEqual(eval_es["language"], "en")
+            self.assertEqual(eval_es["consent_prompt"]["language"], "en")
+
+            # P3a: Unicode boundary in asw-hook.mjs detects 'úkol: zálohuj databázi' as Czech
+            snap_path.write_text(
+                json.dumps({"ts": int(time.time() * 1000), "remaining_pct": 2.0, "reset_in_seconds": 600}),
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env["ASW_QUOTA_SNAPSHOT_PATH"] = str(snap_path)
+            env["ASW_QUOTA_ALERT_STATE_PATH"] = str(alert_path)
+            env.pop("ASW_UI_LANG", None)
+
+            proc_ukol = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 2,
+                    "conversationId": "conv-ukol",
+                    "cwd": str(ws_dir),
+                    "lastUserInput": "úkol: zálohuj databázi",
+                }),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(proc_ukol.returncode, 0, proc_ukol.stderr)
+            sys_ukol = next(s["systemMessage"] for s in json.loads(proc_ukol.stdout)["injectSteps"] if "systemMessage" in s)
+            self.assertEqual(sys_ukol["metadata"]["language"], "cs")
+            self.assertTrue(sys_ukol["metadata"]["user_markdown"].startswith("Vaše kvóta dosáhla kritického minima"))
+
+            # D1: Direct multi-model PreInvocation payload prefers active payload.modelName over lower unrelated model rows
+            snap_path.unlink()
+            proc_d1_ok = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 2,
+                    "conversationId": "conv-d1-ok",
+                    "cwd": str(ws_dir),
+                    "modelName": "gemini-4-carbon",
+                    "model_quota": [
+                        {"id": "gemini-4-carbon", "remaining_percentage": 42.0},
+                        {"id": "claude-opus-5-5", "remaining_percentage": 1.5},
+                    ],
+                }),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(proc_d1_ok.returncode, 0, proc_d1_ok.stderr)
+            self.assertEqual(json.loads(proc_d1_ok.stdout), {})
+
+            proc_d1_crit = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 2,
+                    "conversationId": "conv-d1-crit",
+                    "cwd": str(ws_dir),
+                    "modelName": "gemini-4-carbon",
+                    "model_quota": [
+                        {"id": "gemini-4-carbon", "remaining_percentage": 2.0},
+                        {"id": "gemini-4-hydrogen", "remaining_percentage": 85.0},
+                    ],
+                }),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(proc_d1_crit.returncode, 0, proc_d1_crit.stderr)
+            steps_d1 = json.loads(proc_d1_crit.stdout).get("injectSteps", [])
+            self.assertTrue(any("systemMessage" in s for s in steps_d1))
+            sys_d1 = next(s["systemMessage"] for s in steps_d1 if "systemMessage" in s)
+            self.assertEqual(sys_d1["metadata"]["remaining_pct"], 2.0)
+
 
 if __name__ == "__main__":
     unittest.main()

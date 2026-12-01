@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { stdin, stdout } from "node:process";
 import { redactSecrets } from "./asw-redact.mjs";
 
@@ -187,9 +190,111 @@ function tone(value) {
   return value ? color(value) : "";
 }
 
+function windowRemainingPercent(windowObj) {
+  if (!windowObj || typeof windowObj !== "object") return Number.NaN;
+  const explicit = Number(
+    windowObj.remaining_percentage ??
+      windowObj.remainingPercentage ??
+      windowObj.remaining_percent ??
+      windowObj.remainingPercent ??
+      windowObj.remaining_pct
+  );
+  if (Number.isFinite(explicit)) return Math.max(0, Math.min(100, explicit));
+  const used = Number(windowObj.used_percentage ?? windowObj.usedPercentage ?? windowObj.percentage);
+  if (Number.isFinite(used)) return Math.max(0, Math.min(100, 100 - used));
+  return Number.NaN;
+}
+
+function extractQuotaSnapshot(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  const rows = modelQuotaRows(payload);
+  const activeRaw = String(
+    payload?.model?.display_name ?? payload?.model?.displayName ?? payload?.model?.id ?? ""
+  ).trim().toLowerCase();
+
+  const modelSummaries = [];
+  let matchedMin = Number.POSITIVE_INFINITY;
+  let overallModelMin = Number.POSITIVE_INFINITY;
+  let resetSec = firstResetSeconds(rows);
+
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const rem = remainingPercent(row);
+    if (!Number.isFinite(rem)) continue;
+    const clamped = Math.max(0, Math.min(100, rem));
+    const rowLabelRaw = String(row.model ?? row.display_name ?? row.displayName ?? row.name ?? row.id ?? "").trim();
+    const rowLabelLow = rowLabelRaw.toLowerCase();
+    const rowReset = Number(row.refreshes_in_seconds ?? row.refreshesInSeconds ?? row.reset_in_seconds ?? row.resetSeconds);
+    if ((!Number.isFinite(resetSec) || resetSec <= 0) && Number.isFinite(rowReset) && rowReset > 0) {
+      resetSec = rowReset;
+    }
+    if (clamped < overallModelMin) overallModelMin = clamped;
+    if (activeRaw && rowLabelLow && (activeRaw.includes(rowLabelLow) || rowLabelLow.includes(activeRaw))) {
+      if (clamped < matchedMin) matchedMin = clamped;
+    }
+    modelSummaries.push({
+      model: compactQuotaModelName(rowLabelRaw) || "model",
+      remaining_pct: Math.round(clamped * 100) / 100,
+    });
+  }
+
+  const quota = payload.quota ?? payload.quotas ?? {};
+  let windowMin = Number.POSITIVE_INFINITY;
+  for (const w of [quota.five_hour, quota.fiveHour, quota["5h"], quota.weekly, quota.one_week, quota["1w"]]) {
+    const rem = windowRemainingPercent(w);
+    if (Number.isFinite(rem) && rem < windowMin) windowMin = rem;
+    const wReset = Number(w?.reset_in_seconds ?? w?.resetSeconds ?? w?.refreshes_in_seconds ?? w?.refreshesInSeconds);
+    if ((!Number.isFinite(resetSec) || resetSec <= 0) && Number.isFinite(wReset) && wReset > 0) {
+      resetSec = wReset;
+    }
+  }
+
+  const topRem = windowRemainingPercent(payload);
+  const candidates = [];
+  if (Number.isFinite(matchedMin)) candidates.push(matchedMin);
+  else if (Number.isFinite(overallModelMin)) candidates.push(overallModelMin);
+  if (Number.isFinite(windowMin)) candidates.push(windowMin);
+  if (Number.isFinite(topRem)) candidates.push(topRem);
+
+  if (candidates.length === 0) return null;
+  const remainingPct = Math.round(Math.min(...candidates) * 100) / 100;
+  return {
+    version: 1,
+    ts: Date.now(),
+    recorded_at: new Date().toISOString(),
+    remaining_pct: remainingPct,
+    used_pct: Math.round((100 - remainingPct) * 100) / 100,
+    reset_in_seconds: Number.isFinite(resetSec) && resetSec > 0 ? Math.round(resetSec) : null,
+    model: modelName(payload.model),
+    models: modelSummaries.slice(0, 4),
+    source: "asw-statusline",
+  };
+}
+
+function writeQuotaSnapshot(payload) {
+  const snapshot = extractQuotaSnapshot(payload);
+  if (!snapshot) return;
+  const envPath = String(process.env.ASW_QUOTA_SNAPSHOT_PATH ?? "").trim();
+  const targetPath = envPath || join(homedir(), ".gemini", ".asw-quota-snapshot.json");
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    mkdirSync(dirname(targetPath), { recursive: true });
+    writeFileSync(tmpPath, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
+    renameSync(tmpPath, targetPath);
+  } catch {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // fail-open
+    }
+  }
+}
+
 const raw = await readStdin();
 try {
-  stdout.write(`${render(raw.trim() ? JSON.parse(raw) : {})}\n`);
+  const parsed = raw.trim() ? JSON.parse(raw) : {};
+  writeQuotaSnapshot(parsed);
+  stdout.write(`${render(parsed)}\n`);
 } catch {
   stdout.write(`${color(`[✨ASW v${ASW_VERSION}]`)} │ status unavailable\n`);
 }

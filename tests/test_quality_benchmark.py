@@ -694,13 +694,13 @@ class TestQualityBenchmark(unittest.TestCase):
             QB_SCRIPT.read_bytes().replace(b"\r\n", b"\n"),
         )
 
-        # Verify 200/201/202-skill Golden Catalog in ~/.gemini/config/skills remains intact
+        # Verify 200..204-skill Golden Catalog in ~/.gemini/config/skills remains intact
         home_skills_dir = Path.home() / ".gemini" / "config" / "skills"
         if home_skills_dir.is_dir():
             skill_count = len(
                 [d for d in home_skills_dir.iterdir() if d.is_dir() and (d / "SKILL.md").is_file()]
             )
-            self.assertIn(skill_count, (200, 201, 202, 203))
+            self.assertIn(skill_count, (200, 201, 202, 203, 204))
 
         # Public-repo PII/secret scan on new benchmark files
         scan_proc = subprocess.run(

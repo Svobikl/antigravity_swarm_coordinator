@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync, existsSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { redactSecrets, safeMode } from "./asw-redact.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const SYNTHETIC_MODE_RE = /ASW\s+(?:[A-Z0-9_-]+\s+MODE|CONSULTATION\s*\/\s*MODE\s+1)\s+ENABLED!|ASW\s+SPEC-KIT\s+CLARIFY\s+GATE|ASW\s+REFERENCE-PRODUCT\s+RECON\s+GATE/i;
+const SYNTHETIC_MODE_RE = /ASW\s+(?:[A-Z0-9_-]+\s+MODE|CONSULTATION\s*\/\s*MODE\s+1)\s+ENABLED!|ASW\s+SPEC-KIT\s+CLARIFY\s+GATE|ASW\s+REFERENCE-PRODUCT\s+RECON\s+GATE|ADAPTIVE\s+EFFORT\s+ROUTING\s+\(Profile:/i;
 
 function pythonBin() {
   return process.platform === "win32" ? "python" : "python3";
@@ -217,6 +217,10 @@ const PLAN_RE = new RegExp(`${WORD}(?:asw-plan|swarmwork-plan|asw\\s+plan)${END}
 const GOAL_RE = new RegExp(`${WORD}(?:asw-goal|swarmwork-goal|asw\\s+goal)${END}`);
 const START_WORK_RE = new RegExp(`${WORD}(?:start-work|asw-start-work|swarmwork-start|asw\\s+start\\s+work)${END}`);
 const CLEANUP_RE = new RegExp(`${WORD}(?:asw-cleanup|asw-remove-ai-slops|swarmwork-cleanup|asw\\s+cleanup)${END}`);
+const XHIGH_RE = new RegExp(
+  `(?:${WORD}(?:asw[-_]xhigh|swarmwork[-_]xhigh|asw\\s+xhigh)${END}|(?<![A-Za-z0-9_-])--xhigh(?![A-Za-z0-9_-]))`,
+  "i"
+);
 const EXPLICIT_LOOP_RE = new RegExp(`${WORD}(?:asw-loop|swarmwork)${END}`);
 const GENERIC_ASW_RE = new RegExp(`${WORD}asw${END}`);
 const REVIEW_RE = new RegExp(`${WORD}(?:asw-review|swarmwork-review|asw\\s+review)${END}`);
@@ -233,6 +237,7 @@ export function leadingCommandFor(stripped) {
     ["CLEANUP", new RegExp(`^/?(?:asw-cleanup|asw-remove-ai-slops|swarmwork-cleanup|asw\\s+cleanup)${END}`)],
     ["REVIEW", new RegExp(`^/?(?:asw-review|swarmwork-review|asw\\s+review)${END}`)],
     ["TEST_GUI", new RegExp(`^/?(?:asw-test-gui|swarmwork-test-gui|asw\\s+test[-\\s]+gui)${END}`, "i")],
+    ["XHIGH", new RegExp(`^/?(?:asw[-_]xhigh|swarmwork[-_]xhigh|asw\\s+xhigh)${END}`, "i")],
     ["LOOP", new RegExp(`^/?(?:asw-loop|swarmwork)${END}`)],
     ["ASW", new RegExp(`^/?asw${END}`)],
   ];
@@ -251,6 +256,7 @@ function detectCommand(stripped) {
   if (START_WORK_RE.test(stripped)) return "START_WORK";
   if (CLEANUP_RE.test(stripped)) return "CLEANUP";
   if (REVIEW_RE.test(stripped)) return "REVIEW";
+  if (XHIGH_RE.test(stripped)) return "XHIGH";
   if (EXPLICIT_LOOP_RE.test(stripped)) return "LOOP";
   if (GENERIC_ASW_RE.test(stripped)) return "ASW";
   return null;
@@ -494,11 +500,59 @@ export function formatAutoSkillsDirective(route, options = {}) {
   return `AUTO-ACTIVATED SUB-SKILLS & DOMAIN SKILLS:\n- ${parts.join(" | ")}\n- Load only these <= ${combined.length} relevant skills (strict <= 8 cap).`;
 }
 
+export function buildEffortRoutingDirective(route, options = {}) {
+  const isXhighFlag = Boolean(options?.isXhigh);
+  const er = route && typeof route === "object" ? route.effort_routing : null;
+  if (!er && !isXhighFlag) return "";
+  if (er && er.enabled === false && !isXhighFlag) return "";
+
+  const isXhigh = Boolean(
+    isXhighFlag ||
+    er?.override_reason === "asw_xhigh_legacy_full_high" ||
+    (er?.adaptive_bypassed && er?.effort_level === "xhigh")
+  );
+  if (er && er.adaptive_enabled === false && !isXhigh) return "";
+  const profile = isXhigh ? "C3_FRONTIER" : String(er?.profile ?? "C2_STANDARD");
+  const topology = isXhigh ? "full_quad_frontier" : String(er?.topology ?? "lean_quad_swarm");
+  const modelTier = isXhigh
+    ? "Gemini 4 Carbon (High) + Gemini 4 Hydrogen (High) + Claude Opus 5.5"
+    : String(er?.executor_tier ?? "Gemini 4 Hydrogen (High)");
+  const effortLevel = isXhigh ? "xhigh" : String(er?.effort_level ?? "high");
+  const codDirective = isXhigh
+    ? "Full frontier reasoning."
+    : String(er?.cod_budget_directive ?? "Standard reasoning.");
+  const cliHint = isXhigh ? "--effort xhigh" : String(er?.cli_effort_hint ?? `--effort ${effortLevel}`);
+  const plannerLabel = isXhigh
+    ? "Gemini 4 Carbon (High)"
+    : String(er?.planner_tier ?? er?.planner_mode ?? "none");
+  const reviewerLabel = isXhigh
+    ? "Gemini 4 Neon (High) + Claude Opus 5.5"
+    : String(er?.reviewer_tier ?? er?.reviewer_mode ?? "deterministic_only");
+
+  if (isXhigh) {
+    return [
+      `ADAPTIVE EFFORT ROUTING (Profile: ${profile} | Topology: ${topology}):`,
+      `- FULL-HIGH/XHIGH LOCKED (asw_xhigh).`,
+      `- Model tier: ${modelTier} | Effort: ${effortLevel} (\`${cliHint}\`).`,
+      `- Planner: ${plannerLabel} | Reviewer: ${reviewerLabel}.`,
+      `- Budget: ${codDirective}`,
+    ].join("\n");
+  }
+
+  return [
+    `ADAPTIVE EFFORT ROUTING (Profile: ${profile} | Topology: ${topology}):`,
+    `- Model tier: ${modelTier} | Effort: ${effortLevel} (\`${cliHint}\`).`,
+    `- Planner: ${plannerLabel} | Reviewer: ${reviewerLabel}.`,
+    `- Budget: ${codDirective}`,
+  ].join("\n");
+}
+
 export function directiveFor(prompt, payload = {}, repoDir = "") {
   const rawRedacted = redactSecrets(String(prompt ?? ""));
   const stripped = stripIgnoredPromptRegions(rawRedacted);
   const cmd = detectCommand(stripped);
   const hasExplicitTestGui = TEST_GUI_RE.test(stripped);
+  const hasXhigh = cmd === "XHIGH" || XHIGH_RE.test(stripped);
 
   let base = "";
   let isGenericAsw = false;
@@ -520,6 +574,9 @@ export function directiveFor(prompt, payload = {}, repoDir = "") {
     base = CLEANUP_DIRECTIVE;
   } else if (cmd === "REVIEW") {
     base = REVIEW_DIRECTIVE;
+  } else if (cmd === "XHIGH") {
+    base = LOOP_DIRECTIVE;
+    shouldQueryRouter = true;
   } else if (cmd === "LOOP") {
     base = LOOP_DIRECTIVE;
     shouldQueryRouter = true;
@@ -530,10 +587,11 @@ export function directiveFor(prompt, payload = {}, repoDir = "") {
   }
 
   if (payload?.skipRouter === true) {
-    if (hasExplicitTestGui) {
-      return base ? `${base}\n\n${TEST_GUI_DIRECTIVE}` : TEST_GUI_DIRECTIVE;
-    }
-    return base;
+    const skipParts = [];
+    if (base) skipParts.push(base);
+    if (hasXhigh && base) skipParts.push(buildEffortRoutingDirective(null, { isXhigh: true }));
+    if (hasExplicitTestGui) skipParts.push(TEST_GUI_DIRECTIVE);
+    return skipParts.join("\n\n");
   }
 
   const autoRouterOptIn =
@@ -545,7 +603,7 @@ export function directiveFor(prompt, payload = {}, repoDir = "") {
   }
 
   let isConsultation = false;
-  if (isGenericAsw && !hasExplicitTestGui && route && route.enabled !== false && route.is_consultation === true) {
+  if (isGenericAsw && !hasXhigh && !hasExplicitTestGui && route && route.enabled !== false && route.is_consultation === true) {
     base = CONSULTATION_DIRECTIVE;
     isConsultation = true;
   } else if (autoRouterOptIn && route && route.enabled !== false) {
@@ -558,7 +616,7 @@ export function directiveFor(prompt, payload = {}, repoDir = "") {
     !isConsultation && Boolean(route && route.enabled !== false && route.requires_gui_verification === true);
 
   const isClarifyEligibleCmd =
-    cmd === "ASW" || cmd === "LOOP" || cmd === "PLAN" || cmd === "GOAL" || cmd === "CLARIFY";
+    cmd === "ASW" || cmd === "LOOP" || cmd === "XHIGH" || cmd === "PLAN" || cmd === "GOAL" || cmd === "CLARIFY";
   const wantsClarifyGate =
     !isConsultation &&
     isClarifyEligibleCmd &&
@@ -577,8 +635,11 @@ export function directiveFor(prompt, payload = {}, repoDir = "") {
     route?.reference_recon?.needs_recon === true &&
     (isClarifyEligibleCmd || autoRouterOptIn);
 
+  const effortBlock = buildEffortRoutingDirective(route, { isXhigh: hasXhigh });
+
   const sections = [];
   if (base) sections.push(base);
+  if (effortBlock && sections.length > 0) sections.push(effortBlock);
   if (wantsClarifyGate) sections.push(buildClarifyGateDirective(route));
   if (wantsReaGate) sections.push(buildReaGateDirective(route));
   if (hasExplicitTestGui || wantsAutoGui) sections.push(TEST_GUI_DIRECTIVE);
@@ -635,6 +696,313 @@ export function stripIgnoredPromptRegions(prompt) {
     );
 }
 
+const QUOTA_SNAPSHOT_MAX_AGE_MS = 30 * 60 * 1000;
+const CONSENT_SUPPRESS_WINDOW_MS = 6 * 60 * 60 * 1000;
+
+function finitePct(val) {
+  if (val === null || val === undefined || typeof val === "boolean" || val === "") return Number.NaN;
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : Number.NaN;
+}
+
+function formatPctCompact(val) {
+  const s = (Math.round(val * 100) / 100).toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+  return s || "0";
+}
+
+function formatResetCompact(seconds) {
+  const raw = Number(seconds);
+  if (!Number.isFinite(raw) || raw <= 0) return "";
+  const days = Math.floor(raw / 86400);
+  const hours = Math.floor((raw % 86400) / 3600);
+  const minutes = Math.floor((raw % 3600) / 60);
+  if (days > 0) return `${days}d${hours}h`;
+  if (hours > 0) return `${hours}h${minutes}m`;
+  return `${Math.max(1, minutes)}m`;
+}
+
+function parseTimestampMs(node, fallbackMs = 0) {
+  if (!node || typeof node !== "object") return fallbackMs;
+  for (const key of ["ts", "timestamp", "recorded_at", "recordedAt", "updated_at", "updatedAt"]) {
+    const raw = node[key];
+    if (raw === undefined || raw === null) continue;
+    const num = Number(raw);
+    if (Number.isFinite(num) && num > 0) return num > 1e11 ? num : num * 1000;
+    if (typeof raw === "string" && raw.trim()) {
+      const parsed = Date.parse(raw.trim());
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return fallbackMs;
+}
+
+function extractQuotaFromNode(node) {
+  if (!node || typeof node !== "object") return null;
+  let bestRem = Number.POSITIVE_INFINITY;
+  let resetSec = null;
+
+  const extractRowPct = (obj) => {
+    if (!obj || typeof obj !== "object") return Number.NaN;
+    const rem = finitePct(
+      obj.remaining_pct ?? obj.remaining_percentage ?? obj.remainingPercentage ?? obj.remaining_percent ?? obj.remainingPercent
+    );
+    const used = finitePct(obj.used_pct ?? obj.used_percentage ?? obj.usedPercentage ?? obj.percentage);
+    return Number.isFinite(rem) ? rem : Number.isFinite(used) ? Math.max(0, Math.min(100, 100 - used)) : Number.NaN;
+  };
+
+  const extractRowReset = (obj) => {
+    if (!obj || typeof obj !== "object") return null;
+    const r = Number(obj.refreshes_in_seconds ?? obj.refreshesInSeconds ?? obj.reset_in_seconds ?? obj.resetSeconds);
+    return Number.isFinite(r) && r > 0 ? r : null;
+  };
+
+  const checkObj = (obj) => {
+    const resolved = extractRowPct(obj);
+    if (Number.isFinite(resolved) && resolved < bestRem) bestRem = resolved;
+    const r = extractRowReset(obj);
+    if (resetSec === null && r !== null) resetSec = r;
+  };
+
+  const usage = node.usage ?? node.model_usage ?? node.modelUsage ?? {};
+  const rowArrays = [
+    node.model_quota,
+    node.modelQuota,
+    node.model_quotas,
+    node.modelQuotas,
+    usage?.model_quota,
+    usage?.modelQuota,
+    usage?.model_quotas,
+    usage?.modelQuotas,
+    usage?.models,
+  ];
+
+  const rawActiveModel =
+    node.modelName ??
+    (typeof node.model === "string"
+      ? node.model
+      : (node.model?.id ?? node.model?.display_name ?? node.model?.displayName ?? node.model?.name ?? ""));
+  const normModelKey = (val) => String(val ?? "").trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  const activeKey = normModelKey(rawActiveModel);
+
+  if (activeKey) {
+    let matchedBest = Number.POSITIVE_INFINITY;
+    let matchedReset = null;
+    for (const arr of rowArrays) {
+      if (!Array.isArray(arr)) continue;
+      for (const row of arr) {
+        if (!row || typeof row !== "object") continue;
+        const candidates = [row.id, row.model, row.modelName, row.display_name, row.displayName, row.name]
+          .map(normModelKey)
+          .filter(Boolean);
+        const isMatch = candidates.some((c) => c === activeKey || c.includes(activeKey) || activeKey.includes(c));
+        if (!isMatch) continue;
+        const resolved = extractRowPct(row);
+        if (Number.isFinite(resolved) && resolved < matchedBest) matchedBest = resolved;
+        const r = extractRowReset(row);
+        if (matchedReset === null && r !== null) matchedReset = r;
+      }
+    }
+    if (Number.isFinite(matchedBest)) {
+      return { remainingPct: Math.round(matchedBest * 100) / 100, resetInSeconds: matchedReset };
+    }
+  }
+
+  checkObj(node);
+  for (const arr of rowArrays) {
+    if (Array.isArray(arr)) {
+      for (const row of arr) checkObj(row);
+    }
+  }
+  const quotaObj = node.quota ?? node.quotas;
+  if (quotaObj && typeof quotaObj === "object") {
+    for (const k of ["five_hour", "fiveHour", "5h", "weekly", "one_week", "1w"]) {
+      checkObj(quotaObj[k]);
+    }
+  }
+  if (!Number.isFinite(bestRem)) return null;
+  return { remainingPct: Math.round(bestRem * 100) / 100, resetInSeconds: resetSec };
+}
+
+function readFreshQuotaFile(filePath, nowMs) {
+  if (!filePath || !existsSync(filePath)) return null;
+  try {
+    const st = statSync(filePath);
+    const parsed = JSON.parse(readFileSync(filePath, "utf8"));
+    const tsMs = parseTimestampMs(parsed, st.mtimeMs);
+    if (tsMs > 0 && nowMs - tsMs > QUOTA_SNAPSHOT_MAX_AGE_MS) return null;
+    const extracted = extractQuotaFromNode(parsed);
+    if (!extracted) return null;
+    return { ...extracted, tsMs };
+  } catch {
+    return null;
+  }
+}
+
+function hasRecordedConsent(repoDir, payload, eventTsMs) {
+  if (!repoDir) return false;
+  const consentPath = join(repoDir, ".asw", "state", "omniroute_consent.json");
+  if (!existsSync(consentPath)) return false;
+  try {
+    const store = JSON.parse(readFileSync(consentPath, "utf8"));
+    const tasks = store?.tasks;
+    if (!tasks || typeof tasks !== "object") return false;
+    const nowMs = Date.now();
+    const candidateIds = [
+      payload?.taskId,
+      payload?.task_id,
+      payload?.conversationId,
+      payload?.sessionId,
+      "current-task",
+    ]
+      .filter((v) => typeof v === "string" && v.trim())
+      .map((v) => v.trim());
+    for (const tid of candidateIds) {
+      const rec = tasks[tid];
+      if (!rec || typeof rec !== "object") continue;
+      if (!["decline_preserve_privacy", "approve_local_only", "approve_free_cloud"].includes(rec.decision)) continue;
+      const recMs = parseTimestampMs(rec, 0);
+      if (recMs <= 0 || nowMs - recMs <= CONSENT_SUPPRESS_WINDOW_MS || recMs >= eventTsMs) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function checkAndMarkAlertShown(alertPath, dedupKey, nowMs) {
+  let state = { entries: {} };
+  if (existsSync(alertPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(alertPath, "utf8"));
+      if (parsed && typeof parsed.entries === "object") state = parsed;
+    } catch {
+      state = { entries: {} };
+    }
+  }
+  const freshEntries = {};
+  for (const [k, ts] of Object.entries(state.entries || {})) {
+    if (Number.isFinite(Number(ts)) && nowMs - Number(ts) <= QUOTA_SNAPSHOT_MAX_AGE_MS) {
+      freshEntries[k] = Number(ts);
+    }
+  }
+  if (freshEntries[dedupKey]) return true;
+  freshEntries[dedupKey] = nowMs;
+  const tmpPath = `${alertPath}.${process.pid}.${nowMs}.tmp`;
+  try {
+    mkdirSync(dirname(alertPath), { recursive: true });
+    writeFileSync(tmpPath, `${JSON.stringify({ entries: freshEntries }, null, 2)}\n`, "utf8");
+    renameSync(tmpPath, alertPath);
+  } catch {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // fail-open
+    }
+  }
+  return false;
+}
+
+const CZECH_DIACRITIC_RE = /[ěščřžůďťňĚŠČŘŽŮĎŤŇ]/;
+const CZECH_KEYWORD_RE =
+  /(?<![A-Za-z0-9_\u00c0-\u024f])(?:oprav|vytvo[řr]|p[řr]idej|zkontroluj|spus[ťt]|ud[ěe]lej|kv[óo]ta|úkol|chybu|p[řr]ihl[áa][šs]en[íi]|pros[íi]m|m[ůu][žz]e[šs]|nechci|pou[žz]ij)(?![A-Za-z0-9_\u00c0-\u024f])/i;
+
+function detectPromptLanguage(promptText, payload = {}) {
+  const explicit = String(payload?.lang ?? payload?.locale ?? process.env.ASW_UI_LANG ?? "")
+    .trim()
+    .toLowerCase();
+  if (explicit && explicit !== "auto") {
+    if (/^(?:cs|cz|czech)(?:[-_]|$)/.test(explicit)) return "cs";
+    if (/^(?:en|english)(?:[-_]|$)/.test(explicit)) return "en";
+  }
+  const text = String(promptText ?? "").trim();
+  if (text && (CZECH_DIACRITIC_RE.test(text) || CZECH_KEYWORD_RE.test(text))) {
+    return "cs";
+  }
+  return "en";
+}
+
+function buildCriticalQuotaSystemStep(quotaInfo, lang = "en") {
+  const remStr = formatPctCompact(quotaInfo.remainingPct);
+  const thrStr = formatPctCompact(quotaInfo.thresholdPct);
+  const resetStr = formatResetCompact(quotaInfo.resetInSeconds);
+  const isCzech = lang === "cs";
+  const resetSuffix = resetStr ? (isCzech ? `, reset za ${resetStr}` : `, resets in ${resetStr}`) : "";
+  const userMarkdown = isCzech
+    ? `Vaše kvóta dosáhla kritického minima (zbývá ${remStr}%${resetSuffix}). Vyberte lokální model, vlastní IP/URL, OmniRoute free model, nebo uložte checkpoint.`
+    : `Your quota has reached a critical minimum (${remStr}% remaining${resetSuffix}). Choose a local model, custom IP/URL, OmniRoute free model, or save checkpoint.`;
+  const checkLangFlag = isCzech ? " --lang cs" : "";
+  const startPhrase = isCzech
+    ? "Vaše kvóta dosáhla kritického minima"
+    : "Your quota has reached a critical minimum";
+  const systemText = [
+    `CRITICAL QUOTA MINIMUM (${remStr}% <= ${thrStr}%):`,
+    `- Run \`python .antigravity/scripts/omniroute_guard.py --discover-local --json\` and \`python .antigravity/scripts/omniroute_guard.py --check --remaining-pct ${remStr}${checkLangFlag} --json\` immediately.`,
+    `- Present \`ask_question\` in the user's task language (default English) before heavy subagents.`,
+    `- Start with "${startPhrase}" and offer local, custom IP/URL, free model, or checkpoint; never auto-switch.`,
+  ].join("\n");
+  return {
+    systemMessage: {
+      systemMessage: systemText,
+      metadata: {
+        user_markdown: userMarkdown,
+        language: lang,
+        critical_quota_detected: true,
+        remaining_pct: quotaInfo.remainingPct,
+        threshold_pct: quotaInfo.thresholdPct,
+        reset_in_seconds: quotaInfo.resetInSeconds ?? null,
+      },
+    },
+  };
+}
+
+function evaluateProactiveCriticalQuota(payload, repoDir, promptText = "") {
+  if (safeMode(payload)) return null;
+  const guardEnv = String(process.env.ASW_CRITICAL_QUOTA_GUARD_ENABLED ?? "").trim().toLowerCase();
+  if (guardEnv === "0" || guardEnv === "false" || guardEnv === "no" || guardEnv === "off") return null;
+
+  const envThr = finitePct(process.env.ASW_CRITICAL_QUOTA_PCT);
+  const thresholdPct = Number.isFinite(envThr) ? envThr : 3.0;
+  const nowMs = Date.now();
+  const snapPath =
+    String(process.env.ASW_QUOTA_SNAPSHOT_PATH ?? "").trim() || join(homedir(), ".gemini", ".asw-quota-snapshot.json");
+
+  let telemetry = extractQuotaFromNode(payload);
+  let eventTsMs = nowMs;
+  if (!telemetry) {
+    const envRem = finitePct(process.env.ASW_QUOTA_REMAINING_PCT);
+    if (Number.isFinite(envRem)) {
+      telemetry = { remainingPct: envRem, resetInSeconds: null };
+    }
+  }
+  if (!telemetry) {
+    const snapInfo = readFreshQuotaFile(snapPath, nowMs);
+    const ckptPath = repoDir ? join(repoDir, ".asw", "state", "quota-exhausted-checkpoint.json") : "";
+    const ckptInfo = readFreshQuotaFile(ckptPath, nowMs);
+    if (snapInfo && ckptInfo) {
+      telemetry = ckptInfo.tsMs >= snapInfo.tsMs ? ckptInfo : snapInfo;
+      eventTsMs = telemetry.tsMs;
+    } else if (snapInfo || ckptInfo) {
+      telemetry = snapInfo || ckptInfo;
+      eventTsMs = telemetry.tsMs;
+    }
+  }
+
+  if (!telemetry || telemetry.remainingPct > thresholdPct) return null;
+  if (hasRecordedConsent(repoDir, payload, eventTsMs)) return null;
+
+  const alertPath =
+    String(process.env.ASW_QUOTA_ALERT_STATE_PATH ?? "").trim() ||
+    join(dirname(snapPath), ".asw-quota-alert-state.json");
+  const convKey = String(payload?.conversationId ?? payload?.sessionId ?? payload?.threadId ?? repoDir ?? "default");
+  const bucket = telemetry.remainingPct <= 0 ? "0" : telemetry.remainingPct <= 1 ? "1" : "3";
+  if (checkAndMarkAlertShown(alertPath, `${convKey}:${bucket}`, nowMs)) return null;
+
+  const lang = detectPromptLanguage(promptText, payload);
+  return buildCriticalQuotaSystemStep({ ...telemetry, thresholdPct }, lang);
+}
+
 const isMain =
   Boolean(process.argv[1]) &&
   (resolve(process.argv[1]) === fileURLToPath(import.meta.url) ||
@@ -658,10 +1026,14 @@ if (isMain) {
     const directive =
       safeMode(payload) || isSubsequentStep || isSyntheticCascade ? "" : directiveFor(rawPrompt, payload, repoDir);
     const pendingLspMsg = safeMode(payload) ? "" : consumePendingLspDiagnostic(repoDir);
+    const quotaStep = evaluateProactiveCriticalQuota(payload, repoDir, rawPrompt);
 
     const injectSteps = [];
     if (directive) {
       injectSteps.push({ userMessage: directive });
+    }
+    if (quotaStep) {
+      injectSteps.push(quotaStep);
     }
     const ephParts = [];
     if (pendingLspMsg) ephParts.push(pendingLspMsg);

@@ -3,7 +3,7 @@
 
 Installs:
   1. Global entry point prompt (~/.gemini/GEMINI.md and ~/.agents/AGENTS.md)
-  2. All 203 curated Multi-Domain Golden Catalog skills (~/.gemini/config/skills,
+  2. All 204 curated Multi-Domain Golden Catalog skills (~/.gemini/config/skills,
      ~/.gemini/antigravity-ide/skills, and ~/.agents/skills)
   3. Antigravity Swarm (ASW) plugin and Claude Opus 5.5 subagent TOMLs
      (~/.gemini/config/plugins/antigravity-swarm)
@@ -954,7 +954,7 @@ def run_install(
             shutil.copy2(src_prompt, agents_home_dir / "AGENTS.md")
             summary["prompt_installed"] = True
 
-    # 2. Global Skills Catalog (203 curated skills)
+    # 2. Global Skills Catalog (204 curated skills)
     if not skip_skills:
         skills_src = repo_root / "core_framework" / "skills"
         using_core_framework = skills_src.is_dir()
@@ -1295,7 +1295,7 @@ def main() -> int:
     parser.add_argument("--home-dir", type=Path, default=None, help="Override home directory (for isolated testing)")
     parser.add_argument("--vault-dir", type=Path, default=None, help="Override Obsidian Knowledge Vault directory")
     parser.add_argument("--skip-prompt", action="store_true", help="Skip installing ~/.gemini/GEMINI.md and ~/.agents/AGENTS.md")
-    parser.add_argument("--skip-skills", action="store_true", help="Skip installing the 203 curated skills")
+    parser.add_argument("--skip-skills", action="store_true", help="Skip installing the 204 curated skills")
     parser.add_argument("--skip-plugin", action="store_true", help="Skip installing the antigravity-swarm plugin")
     parser.add_argument("--skip-vault", action="store_true", help="Skip initializing the local Obsidian Knowledge Vault")
     parser.add_argument("--clean-skills", action="store_true", help="Remove uncurated/duplicate skills from global skill folders")

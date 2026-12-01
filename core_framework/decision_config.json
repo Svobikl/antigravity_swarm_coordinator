@@ -8,5 +8,6 @@
   "preferred_checkpoint": "multilingual",
   "compact_question_schema": true,
   "use_local_snapshot_fastload": true,
-  "reuse_map_enabled": true
+  "reuse_map_enabled": true,
+  "adaptive_effort_enabled": true
 }

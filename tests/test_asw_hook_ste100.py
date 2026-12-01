@@ -300,6 +300,57 @@ class TestAswHookSte100(unittest.TestCase):
         synthetic_out = self._run_hook("ASW REFERENCE-PRODUCT RECON GATE (Target: Raycast): ...")
         self.assertEqual(synthetic_out, {})
 
+    def test_m5_xhigh_and_adaptive_effort_hook_injection_ste100(self):
+        """M5: asw_xhigh variants emit LOOP_DIRECTIVE + FULL-HIGH/XHIGH LOCKED (asw_xhigh); adaptive routing respects STE-100 and toggle=0."""
+        xhigh_variants = (
+            "asw_xhigh fix typo in README",
+            "/asw_xhigh fix typo in README",
+            "asw-xhigh fix typo in README",
+            "/asw-xhigh fix typo in README",
+            "swarmwork_xhigh fix typo in README",
+            "swarmwork-xhigh fix typo in README",
+            "asw xhigh fix typo in README",
+            "/asw fix typo in README --xhigh",
+        )
+        for prompt in xhigh_variants:
+            with self.subTest(xhigh_prompt=prompt):
+                data = self._run_hook(prompt)
+                msg = data["injectSteps"][0]["userMessage"]
+                self.assertIn("ASW LOOP MODE ENABLED!", msg)
+                self.assertIn("FULL-HIGH/XHIGH LOCKED (asw_xhigh)", msg)
+                self.assertIn("full_quad_frontier", msg)
+                self.assertIn("xhigh", msg)
+                self.assertIn("--effort xhigh", msg)
+
+                effort_blocks = [p for p in msg.split("\n\n") if p.startswith("ADAPTIVE EFFORT ROUTING")]
+                self.assertEqual(len(effort_blocks), 1)
+                lint = tc.lint_ste100_text(effort_blocks[0], max_words_per_bullet=22)
+                self.assertTrue(lint["ok"], f"XHIGH effort block failed STE-100: {lint}")
+
+        # Standard /asw trivial edit emits C0_NANO + solo_fast + STE-100 compliant effort block
+        nano_data = self._run_hook("/asw Fix typo in README")
+        nano_msg = nano_data["injectSteps"][0]["userMessage"]
+        self.assertIn("ASW LOOP MODE ENABLED!", nano_msg)
+        self.assertNotIn("FULL-HIGH/XHIGH LOCKED", nano_msg)
+        self.assertIn("C0_NANO", nano_msg)
+        self.assertIn("solo_fast", nano_msg)
+        self.assertIn("Gemini 4 Hydrogen (Low)", nano_msg)
+        self.assertIn("--effort low", nano_msg)
+        nano_blocks = [p for p in nano_msg.split("\n\n") if p.startswith("ADAPTIVE EFFORT ROUTING")]
+        self.assertEqual(len(nano_blocks), 1)
+        nano_lint = tc.lint_ste100_text(nano_blocks[0], max_words_per_bullet=22)
+        self.assertTrue(nano_lint["ok"], f"Nano effort block failed STE-100: {nano_lint}")
+
+        # Quoted asw_xhigh in consultation question stays consultation without XHIGH lock
+        quoted_msg = self._run_hook('/asw explain what "asw_xhigh" does?')["injectSteps"][0]["userMessage"]
+        self.assertIn("ASW CONSULTATION / MODE 1 ENABLED!", quoted_msg)
+        self.assertNotIn("FULL-HIGH/XHIGH LOCKED", quoted_msg)
+
+        # Toggle isolation: ASW_ADAPTIVE_EFFORT_ENABLED=0 suppresses adaptive effort block
+        off_msg = self._run_hook("/asw Fix typo in README", extra_env={"ASW_ADAPTIVE_EFFORT_ENABLED": "0"})["injectSteps"][0]["userMessage"]
+        self.assertIn("ASW LOOP MODE ENABLED!", off_msg)
+        self.assertNotIn("ADAPTIVE EFFORT ROUTING", off_msg)
+
 
 if __name__ == "__main__":
     unittest.main()

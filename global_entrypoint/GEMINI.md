@@ -105,6 +105,10 @@ Do not preload every skill. The installed catalog is a searchable on-disk refere
 - **OmniRoute (#202) Consent-Gated Loopback Fallback & 3-Way Opus Choice:**
   - Never auto-switch models silently on quota exhaustion (`429`, `RESOURCE_EXHAUSTED`, `insufficient_quota`); enforce `omniroute_guard.py` loopback-only (`127.0.0.1:20128/v1`, banning `mitm`, `wreq-js`, `CORS_ORIGIN=*`, `omniroute.online`, `*.trycloudflare.com`) and per-task user consent in `.asw/state/omniroute_consent.json` (`decline_preserve_privacy` / `approve_local_only` / `approve_free_cloud`).
   - On `Claude Opus 5.5` quota exhaustion, offer the 3-way choice: `neon_carbon` *(Recommended default)*, secret-redacted `omniroute:<model>`, or `decline_pause`.
+- **Adaptive 4-Profile Effort Routing (`C0_NANO..C3_FRONTIER`), `asw-reviewer-lite` Safety Cascade, `TAB` `Effort:` & `/asw_xhigh` (`#204`):**
+  - Standard `/asw` routes via `decision_router.py --mode route-effort` (`C0_NANO` solo/Hydrogen low, `C1_LIGHT` `asw-reviewer-lite` on `Gemini 4 Neon Low`, `C2_STANDARD` `TAB` `Effort:` `low|medium|high|xhigh` + `Neon high`, `C3_FRONTIER` `Carbon high` + `Opus 5.5`; disable with `ASW_ADAPTIVE_EFFORT_ENABLED=0`).
+  - `invoke_opus_reviewer.py --evaluate-cascade` escalates `C0_NANO`/`C1_LIGHT` to `C3_FRONTIER` (`Gemini 4 Neon (High) + Claude Opus 5.5`) on `test_failure_strikes >= 2`, Floor Guard fail, `STING < 0.75`, deceptive high-risk paths (`auth`/`crypto`/`jwt`/`rbac`/`security`/`payment`/`concurrency`/`migration`), or `ESCALATE_TO_HIGH`.
+  - Use `/asw_xhigh` (`asw-xhigh`, `--xhigh`) to lock legacy static full-High/xhigh (`FULL-HIGH/XHIGH LOCKED (asw_xhigh)`).
 
 ---
 

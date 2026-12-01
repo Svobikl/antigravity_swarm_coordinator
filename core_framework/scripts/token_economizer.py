@@ -81,20 +81,72 @@ _LINT_RE = re.compile(
     re.IGNORECASE,
 )
 
+EFFORT_THINKING_MULTIPLIERS: dict[str, float] = {
+    "low": 0.45,
+    "medium": 0.72,
+    "high": 1.0,
+    "xhigh": 1.45,
+}
+
+EFFORT_LATENCY_CONFIG: dict[str, dict[str, float]] = {
+    "low": {"ttft_mult": 0.70, "thinking_expansion": 0.25},
+    "medium": {"ttft_mult": 0.90, "thinking_expansion": 0.85},
+    "high": {"ttft_mult": 1.00, "thinking_expansion": 1.80},
+    "xhigh": {"ttft_mult": 1.35, "thinking_expansion": 3.20},
+}
+
 MODEL_WEIGHTS: dict[str, dict[str, float]] = {
     "gemini-4-carbon": {"input": 1.0, "cache_read": 0.05, "cache_write": 0.0, "output": 5.0},
     "gemini-4-neon": {"input": 1.0, "cache_read": 0.05, "cache_write": 0.0, "output": 5.0},
     "gemini-4-hydrogen": {"input": 1.0, "cache_read": 0.05, "cache_write": 0.0, "output": 5.0},
+    "gemini-4-flash-lite": {"input": 0.30, "cache_read": 0.015, "cache_write": 0.0, "output": 1.50},
     "claude-opus-5-5": {"input": 1.0, "cache_read": 0.05, "cache_write": 1.25, "output": 5.0},
     "gemini-3.8-flash": {"input": 1.0, "cache_read": 0.10, "cache_write": 0.0, "output": 5.0},
 }
 
+for _base_family in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"):
+    for _eff_name, _eff_mult in EFFORT_THINKING_MULTIPLIERS.items():
+        MODEL_WEIGHTS[f"{_base_family}-{_eff_name}"] = {
+            "input": 1.0,
+            "cache_read": 0.05,
+            "cache_write": 0.0,
+            "output": round(5.0 * _eff_mult, 4),
+        }
+
+_BASE_LATENCY_PROFILES: dict[str, dict[str, float]] = {
+    "gemini-4-flash-lite": {"ttft_sec": 0.25, "tokens_per_sec": 220.0},
+    "gemini-4-hydrogen": {"ttft_sec": 0.45, "tokens_per_sec": 160.0},
+    "gemini-4-neon": {"ttft_sec": 0.85, "tokens_per_sec": 105.0},
+    "gemini-4-carbon": {"ttft_sec": 1.40, "tokens_per_sec": 72.0},
+    "claude-opus-5-5": {"ttft_sec": 1.80, "tokens_per_sec": 58.0},
+    "gemini-3.8-flash": {"ttft_sec": 0.50, "tokens_per_sec": 145.0},
+}
+
+MODEL_LATENCY_PROFILES: dict[str, dict[str, float]] = {
+    _m: {
+        "ttft_sec": _prof["ttft_sec"],
+        "tokens_per_sec": _prof["tokens_per_sec"],
+        "thinking_expansion": EFFORT_LATENCY_CONFIG["low"]["thinking_expansion"]
+        if _m == "gemini-4-flash-lite"
+        else EFFORT_LATENCY_CONFIG["high"]["thinking_expansion"],
+    }
+    for _m, _prof in _BASE_LATENCY_PROFILES.items()
+}
+
+for _base_family in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"):
+    _base_prof = _BASE_LATENCY_PROFILES[_base_family]
+    for _eff_name, _eff_cfg in EFFORT_LATENCY_CONFIG.items():
+        MODEL_LATENCY_PROFILES[f"{_base_family}-{_eff_name}"] = {
+            "ttft_sec": round(_base_prof["ttft_sec"] * _eff_cfg["ttft_mult"], 4),
+            "tokens_per_sec": _base_prof["tokens_per_sec"],
+            "thinking_expansion": _eff_cfg["thinking_expansion"],
+        }
+
 _MODEL_ALIASES: dict[str, str] = {
     "claude-opus-5.5": "claude-opus-5-5",
     "opus-5-5": "claude-opus-5-5",
-    "gemini-4-carbon-high": "gemini-4-carbon",
-    "gemini-4-neon-high": "gemini-4-neon",
-    "gemini-4-hydrogen-high": "gemini-4-hydrogen",
+    "flash_lite": "gemini-4-flash-lite",
+    "gemini-4-flash_lite": "gemini-4-flash-lite",
 }
 
 _TOOL_NAME_MAP: dict[str, str] = {
@@ -584,11 +636,39 @@ def antigravity_read(
     return items, consumed_end, last_step_index
 
 
-def effective_tokens(usage_dict: dict[str, Any], model: str | None = None) -> float:
+def _normalize_model_and_effort(
+    model: str | None,
+    effort: str | None = None,
+) -> tuple[str, str | None]:
+    raw_model = str(model or "gemini-4-carbon").strip().lower()
+    norm_model = _MODEL_ALIASES.get(raw_model, raw_model)
+    if effort is not None:
+        norm_effort = str(effort).strip().lower()
+        if norm_effort not in EFFORT_THINKING_MULTIPLIERS:
+            raise ValueError(f"Unsupported effort level: {effort}")
+        for suffix in ("-xhigh", "-high", "-medium", "-low"):
+            if norm_model.endswith(suffix):
+                candidate = norm_model[: -len(suffix)]
+                if candidate in MODEL_WEIGHTS:
+                    norm_model = candidate
+                    break
+        return norm_model, norm_effort
+    return norm_model, None
+
+
+def effective_tokens(
+    usage_dict: dict[str, Any],
+    model: str | None = None,
+    effort: str | None = None,
+) -> float:
     """Compute cache-weighted effective token cost for Antigravity / Opus models."""
     raw_model = str(model or usage_dict.get("model") or "gemini-4-carbon").strip().lower()
-    norm_model = _MODEL_ALIASES.get(raw_model, raw_model)
-    weights = MODEL_WEIGHTS.get(norm_model, MODEL_WEIGHTS["gemini-4-carbon"])
+    raw_effort = effort if effort is not None else usage_dict.get("effort")
+    norm_model, norm_effort = _normalize_model_and_effort(raw_model, raw_effort)
+    base_weights = MODEL_WEIGHTS.get(norm_model, MODEL_WEIGHTS["gemini-4-carbon"])
+    output_weight = float(base_weights["output"])
+    if norm_effort is not None:
+        output_weight *= EFFORT_THINKING_MULTIPLIERS[norm_effort]
 
     inp = float(usage_dict.get("input_tokens", 0) or 0)
     cr = float(
@@ -598,13 +678,50 @@ def effective_tokens(usage_dict: dict[str, Any], model: str | None = None) -> fl
         usage_dict.get("cache_creation_input_tokens", usage_dict.get("cache_write_tokens", 0)) or 0
     )
     out = float(usage_dict.get("output_tokens", 0) or 0)
+    thinking = float(
+        usage_dict.get("thinking_tokens", usage_dict.get("reasoning_tokens", 0)) or 0
+    )
 
     return (
-        weights["input"] * inp
-        + weights["cache_read"] * cr
-        + weights["cache_write"] * cw
-        + weights["output"] * out
+        float(base_weights["input"]) * inp
+        + float(base_weights["cache_read"]) * cr
+        + float(base_weights["cache_write"]) * cw
+        + output_weight * (out + thinking)
     )
+
+
+def estimate_turn_latency_seconds(
+    model: str = "gemini-4-carbon",
+    effort: str | None = None,
+    output_tokens: int | float = 0,
+) -> float:
+    """Estimate realistic turn latency (TTFT + visible & thinking token generation)."""
+    out_tok = float(output_tokens or 0)
+    if out_tok < 0:
+        raise ValueError(f"output_tokens must be >= 0, got {output_tokens}")
+
+    base_model, norm_effort = _normalize_model_and_effort(model, effort)
+    if norm_effort is None:
+        for suffix, eff_val in (
+            ("-xhigh", "xhigh"),
+            ("-high", "high"),
+            ("-medium", "medium"),
+            ("-low", "low"),
+        ):
+            if base_model.endswith(suffix):
+                candidate = base_model[: -len(suffix)]
+                if candidate in _BASE_LATENCY_PROFILES:
+                    base_model = candidate
+                    norm_effort = eff_val
+                    break
+        if norm_effort is None:
+            norm_effort = "low" if base_model == "gemini-4-flash-lite" else "high"
+
+    prof = _BASE_LATENCY_PROFILES.get(base_model, _BASE_LATENCY_PROFILES["gemini-4-carbon"])
+    eff_cfg = EFFORT_LATENCY_CONFIG[norm_effort]
+    ttft = float(prof["ttft_sec"]) * float(eff_cfg["ttft_mult"])
+    gen_tokens = out_tok * (1.0 + float(eff_cfg["thinking_expansion"]))
+    return round(ttft + (gen_tokens / float(prof["tokens_per_sec"])), 4)
 
 
 def antigravity_session_usage(

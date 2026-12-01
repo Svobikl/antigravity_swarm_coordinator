@@ -369,14 +369,18 @@ class TestSkillsAndRouting(unittest.TestCase):
             self.assertTrue(router_copy.is_file(), f"Missing synced skill at {router_copy}")
 
     def test_agents_byte_identical_and_readonly_tools(self):
-        """Verify all 3 agent directories are byte-identical, Neon-migrated, and enforce read-only tools."""
+        """Verify all 3 agent directories are byte-identical (18 files), Neon-migrated, and enforce read-only tools."""
+        import tomllib
+
         agent_dirs = [
             REPO_ROOT / ".antigravity" / "agents",
             REPO_ROOT / "core_framework" / "agents",
             REPO_ROOT / "plugins" / "antigravity-swarm" / "agents",
         ]
         ref_files = sorted(p.name for p in agent_dirs[0].iterdir() if p.is_file())
-        self.assertEqual(len(ref_files), 16, f"Expected 16 agent files, found {ref_files}")
+        self.assertEqual(len(ref_files), 18, f"Expected 18 agent files, found {ref_files}")
+        self.assertIn("asw-reviewer-lite.md", ref_files)
+        self.assertIn("asw-reviewer-lite.toml", ref_files)
         for ad in agent_dirs[1:]:
             self.assertEqual(sorted(p.name for p in ad.iterdir() if p.is_file()), ref_files)
             for fname in ref_files:
@@ -390,17 +394,29 @@ class TestSkillsAndRouting(unittest.TestCase):
             text = (agent_dirs[0] / fname).read_text(encoding="utf-8")
             self.assertIsNone(self._LEGACY_PATTERN.search(text), f"{fname} still references legacy tier name")
 
-        for receipt_agent in ("asw-explorer.md", "asw-implementer.md", "asw-reviewer.md"):
+        for receipt_agent in ("asw-explorer.md", "asw-implementer.md", "asw-reviewer.md", "asw-reviewer-lite.md"):
             content = (agent_dirs[0] / receipt_agent).read_text(encoding="utf-8")
             self.assertIn("<= 250 tokens", content, f"{receipt_agent} missing <= 250 tokens receipt contract")
         self.assertIn("chub ", (agent_dirs[0] / "asw-implementer.md").read_text(encoding="utf-8"))
 
-        for readonly_agent in ("asw-plan-audit.md", "asw-opposition-reviewer.md"):
+        for readonly_agent in ("asw-plan-audit.md", "asw-opposition-reviewer.md", "asw-reviewer-lite.md"):
             content = (agent_dirs[0] / readonly_agent).read_text(encoding="utf-8")
             tools_lines = [l for l in content.splitlines()[:10] if l.startswith("tools:")]
             self.assertEqual(len(tools_lines), 1, f"{readonly_agent} missing tools: frontmatter")
             self.assertNotIn("write_file", tools_lines[0], f"{readonly_agent} must NOT grant write_file")
             self.assertNotIn("edit_file", tools_lines[0], f"{readonly_agent} must NOT grant edit_file")
+
+        lite_md = (agent_dirs[0] / "asw-reviewer-lite.md").read_text(encoding="utf-8")
+        self.assertIn("subagent: true", lite_md)
+        self.assertIn("mainAgent: false", lite_md)
+        self.assertIn("ESCALATE_TO_HIGH", lite_md)
+
+        lite_toml_raw = (agent_dirs[0] / "asw-reviewer-lite.toml").read_text(encoding="utf-8")
+        lite_toml = tomllib.loads(lite_toml_raw)
+        self.assertEqual(lite_toml.get("model"), "gemini-4-neon-low")
+        self.assertEqual(lite_toml.get("thinking_level"), "low")
+        self.assertEqual(lite_toml.get("sandbox_mode"), "read-only")
+        self.assertIn("ESCALATE_TO_HIGH", lite_toml.get("developer_instructions", ""))
 
     def test_model_enum_and_scoped_bmad_rollback(self):
         """Verify Model enum vs .toml IDs, scoped Target Files rollback, and zero legacy tier in core docs."""

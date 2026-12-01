@@ -1,8 +1,8 @@
-# Antigravity Swarm Coordinator (Long-Horizon V4.1 + BMAD-METHOD V7 + Harness² + Claude Opus 5.5 + 203 Multi-Domain Skills)
+# Antigravity Swarm Coordinator (Long-Horizon V4.1 + BMAD-METHOD V7 + Harness² + Claude Opus 5.5 + 204 Multi-Domain Skills)
 
-Complete backup, distribution, and cross-platform setup package (**Apple macOS**, **Windows**, and **Linux**) for the default **Swarm Coordinator**, **Google Research `Harness²` recursive adaptation engine**, **Quad-Model Cross-Family Governance Framework** (`Gemini 4 Carbon High` + `Claude Opus 5.5` + `Gemini 4 Neon High` + `Gemini 4 Hydrogen High`), and **202 Curated Multi-Domain Golden Catalog Skills** for **Google Antigravity** and **Gemini CLI**.
+Complete backup, distribution, and cross-platform setup package (**Apple macOS**, **Windows**, and **Linux**) for the default **Swarm Coordinator**, **Google Research `Harness²` recursive adaptation engine**, **Quad-Model Cross-Family Governance Framework** (`Gemini 4 Carbon High` + `Claude Opus 5.5` + `Gemini 4 Neon High` + `Gemini 4 Hydrogen High`), and **204 Curated Multi-Domain Golden Catalog Skills** for **Google Antigravity** and **Gemini CLI**.
 
-This repository contains the complete coordinator architecture—100% **path-independent** across users and operating systems—including the global configuration entry point prompt, immutable governance rules (Sections 1–28), the `BMAD-METHOD V7` frozen-contract & 5-lens review gates, the `Harness²` self-improving harness engine, native `Claude Opus 5.5` adversarial plan & diff review gates, validation scripts, **all 203 curated multi-domain skills**, the ASW engine plugin (`antigravity-swarm`), and **241 automated verification tests**.
+This repository contains the complete coordinator architecture—100% **path-independent** across users and operating systems—including the global configuration entry point prompt, immutable governance rules (Sections 1–32), the `BMAD-METHOD V7` frozen-contract & 5-lens review gates, the `Harness²` self-improving harness engine, native `Claude Opus 5.5` adversarial plan & diff review gates, validation scripts, **all 204 curated multi-domain skills**, the ASW engine plugin (`antigravity-swarm`), and **282 automated verification tests**.
 
 ---
 
@@ -57,7 +57,7 @@ xychart-beta
 | :--- | ---: | ---: | :--- |
 | **Agent Loop & Turns** (`3` warmup + `7` post-warmup, `20%` spiral) | `267,957` eff. tok | `187,320` eff. tok | `SessionStart` KV-cache (`0.05×`) + `EnvFacts` + `TurnGuard`/`Laya` |
 | **Developer CLI Output** (`250` `git`/`pytest`/`read` runs) | `176,813` eff. tok | `21,536` eff. tok | `rtk 0.48.0` CLI proxy (**`-87.8%`** raw stdout reduction) |
-| **Startup Skill Index** (`10` sessions) | `46,000` eff. tok | `4,500` eff. tok | `203-Skill Golden Catalog` (**`-90.2%`** vs. `2,040+` raw dump) |
+| **Startup Skill Index** (`10` sessions) | `46,000` eff. tok | `4,500` eff. tok | `204-Skill Golden Catalog` (**`-90.2%`** vs. `2,040+` raw dump) |
 | **Optimizer Sidecall Overhead** | `0` eff. tok | **`0` eff. tok** | Zero cloud LLM sidecalls (`< 5 ms` local `Laya` System 1) |
 | **10-Session Sprint Total** | **`490,770` eff. tok** | **`213,356` eff. tok** | **🟢 `-277,414` `effective_tokens` (`-56.5%` / `-1.15M` raw tok)** |
 
@@ -71,7 +71,7 @@ xychart-beta
 | :--- | ---: | ---: | :--- |
 | **Agent Loop & Turns** (`3` warmup + `47` post-warmup, `22%` spiral) | `1,679,234` eff. tok | `1,143,551` eff. tok | Promoted `EnvFacts` (`K>=3`) + `p90` `EnvelopeTracker` + `Laya` |
 | **Developer CLI Output** (`1,750` `git`/`pytest`/`read` runs) | `1,237,688` eff. tok | `150,750` eff. tok | `rtk 0.48.0` CLI proxy (**`-87.8%`** stdout compression) |
-| **Startup Skill Index** (`50` sessions) | `230,000` eff. tok | `22,500` eff. tok | `203-Skill Golden Catalog` + `<= 8` active skill budget |
+| **Startup Skill Index** (`50` sessions) | `230,000` eff. tok | `22,500` eff. tok | `204-Skill Golden Catalog` + `<= 8` active skill budget |
 | **Optimizer Sidecall Overhead** | `0` eff. tok | **`0` eff. tok** | `opt_tokens = 0.0` (100% offline Python + `Laya`) |
 | **50-Session Weekly Total** | **`3,146,922` eff. tok** | **`1,316,801` eff. tok** | **🔵 `-1,830,121` `effective_tokens` (`-58.2%` / `-6.53M` raw tok)** |
 
@@ -85,7 +85,7 @@ xychart-beta
 | :--- | ---: | ---: | :--- |
 | **Agent Loop & Turns** (`3` warmup + `247` post-warmup, `25%` spiral) | `9,369,050` eff. tok | `6,031,328` eff. tok | Persistent Obsidian-synced `EnvFacts` + `TurnGuard` + `BMAD` Code Map |
 | **Developer CLI Output** (`11,250` `git`/`pytest`/`read` runs) | `7,956,563` eff. tok | `969,109` eff. tok | `rtk 0.48.0` CLI proxy + Windows `tree`/`find` safety guards |
-| **Startup Skill Index** (`250` sessions) | `1,150,000` eff. tok | `112,500` eff. tok | `203-Skill Golden Catalog` (`0` silent customization evictions) |
+| **Startup Skill Index** (`250` sessions) | `1,150,000` eff. tok | `112,500` eff. tok | `204-Skill Golden Catalog` (`0` silent customization evictions) |
 | **Optimizer Sidecall Overhead** | `0` eff. tok | **`0` eff. tok** | Zero external telemetry or paid LLM optimizer calls |
 | **250-Session Program Total** | **`18,475,613` eff. tok** | **`7,112,937` eff. tok** | **🟣 `-11,362,676` `effective_tokens` (`-61.5%` / `-35.7M` raw tok)** |
 
@@ -96,7 +96,7 @@ xychart-beta
 <br/>
 
 1. **Layer 1 — `rtk 0.48.0` CLI Pre-Filtering (`-87.8%` CLI tokens):** Condenses `git status/diff/log`, `pytest`, `read -l aggressive`, and `json` outputs (`107,704 ➔ 13,113` tokens) while bypassing `tree` and `find` (`System32\find.exe`) on Windows (`win32`). *Verified in [`tests/test_skill_catalog_curation.py`](./tests/test_skill_catalog_curation.py).*
-2. **Layer 2 — 203-Skill Golden Catalog & `<= 8` Active Skill Budget (`-90.2%` startup metadata):** Replaces `2,040+` bloated community skill dumps with `202` BOM-free, `<= 100`-char normalized skills (`<= 120` limit) loaded strictly on demand. *Verified in [`tests/test_skill_catalog_curation.py`](./tests/test_skill_catalog_curation.py) & [`tests/test_antigravity_substrate.py`](./tests/test_antigravity_substrate.py).*
+2. **Layer 2 — 204-Skill Golden Catalog & `<= 8` Active Skill Budget (`-90.2%` startup metadata):** Replaces `2,040+` bloated community skill dumps with `204` BOM-free, `<= 100`-char normalized skills (`<= 120` limit) loaded strictly on demand. *Verified in [`tests/test_skill_catalog_curation.py`](./tests/test_skill_catalog_curation.py) & [`tests/test_antigravity_substrate.py`](./tests/test_antigravity_substrate.py).*
 3. **Layer 3 — Antigravity Hook Channel Hygiene (`-100.0%` duplicate hook bloat):** Moves learned micro-skills into `SessionStart` `systemMessage` (`0.05×` KV-cache read weight), routes LSP/loop notices via single-turn `ephemeralMessage`, and blocks `PreInvocation` `invocationNum=1` double-injections. *Verified in [`tests/test_token_economizer_e2e.py`](./tests/test_token_economizer_e2e.py).*
 4. **Layer 4 — Zero-LLM `EnvFacts` + Live `TurnGuard` + Local `Laya` Loop Judge (`-39.61%` post-warmup `effective_tokens`, `0.0` `opt_tokens`):** Distills recurring repo command/path/flag repairs (`K=3`, $\gamma=0.8$, $\lambda=5.0$) and intercepts edit-churn spirals locally in `< 5 ms` CPU (`decision_router.py --mode judge-loop`). *Verified in [`tests/test_token_economizer.py`](./tests/test_token_economizer.py) & [`tests/test_decision_router.py`](./tests/test_decision_router.py).*
 5. **Layer 5 — BMAD V7 Context-Free `## Code Map` Subagent Dispatch & `<= 250`-Token Receipts:** Dispatches `Gemini 4 Hydrogen High` leaf workers with only `{plan_file}` (`900–1,600` token single-goal ceiling) instead of full parent chat history, returning compact `<= 250`-token external receipts while keeping internal `<thought>` reasoning unconstrained. *Verified in [`tests/test_bmad_integration.py`](./tests/test_bmad_integration.py).*
@@ -156,6 +156,52 @@ xychart-beta
 **Mechanistic Breakdown:**
 - **Why `T2` (`cfgdag/`) flipped `9/10 ➔ 10/10`:** Stock `Carbon` patched the obvious tombstone/diamond issues but missed the subtle **atomic rollback on `ConfigCycleError`** during `update_layer()`—leaving live engine layers partially mutated after a rejected cyclic patch. In **Swarm Mode 3**, `Gemini 4 Carbon (High)` drafted an explicit `I/O & Edge-Case Matrix` (`M1..Mn`), `Gemini 4 Hydrogen (High)` implemented with `rtk`, and the **`Gemini 4 Neon (High)` Adversarial Probe** specifically tested invalid cyclic `update_layer` calls, catching and fixing the state-corruption defect before closure.
 - **How `-77.8%` Frontier `Carbon` Offload Works:** Instead of running 100% of file exploration, edits, and test iterations on frontier `Carbon` (`2,175,656.9` eff. tok), Mode 3 restricts `Carbon` to up-front matrix planning (`482,421.3` eff. tok, `24.1%`), offloads **`48.8%`** (`976,836.25` eff. tok) of execution to high-velocity `Gemini 4 Hydrogen (High)` + `rtk`, and spends `542,641.2` eff. tok (`27.1%`) on `Gemini 4 Neon (High)` adversarial probing.
+
+</details>
+
+---
+
+## 🚀 Adaptive 4-Profile Effort & Tier Routing (`/asw` vs. `/asw_xhigh` · `-83.9%` Token Drop on Lightweight Tasks · `0.0%` Quality Loss)
+
+<p align="center">
+  <img src="./assets/adaptive-effort-telemetry.svg" alt="Adaptive 4-Profile Effort & Tier Routing — Token, Latency & Safety Cascade Telemetry" width="100%" />
+</p>
+
+<p align="center">
+  <a href="./docs/adaptive-effort-benchmark.json"><code>docs/adaptive-effort-benchmark.json</code></a>
+  &nbsp;·&nbsp;
+  <code>python .antigravity/scripts/quality_benchmark.py --adaptive-benchmark --output docs/adaptive-effort-benchmark.json --adaptive-svg assets/adaptive-effort-telemetry.svg</code>
+</p>
+
+Grounded in 2025–2026 test-time compute scaling research (*Overthinking* `arXiv:2412.21187`, *Thinkless* `arXiv:2505.13379`, *Chain of Draft* `arXiv:2502.18600`, *TALE* `arXiv:2412.18547`, *L1/LCPO* `arXiv:2503.04697`, *RouteLLM* `arXiv:2406.18665`, *MasRouter* `arXiv:2502.11133`, *TAB*, and *CascadeDebate*), standard `/asw` replaces static all-High execution with **automatic 4-profile difficulty, topology, and thinking-effort routing (`C0_NANO ➔ C3_FRONTIER`)** across Antigravity 2.0's native `low | medium | high | xhigh` effort controls—while preserving a 1-command **`/asw_xhigh` (Skill `#204`)** escape hatch whenever classic full-High/xhigh Quad-Model execution is desired.
+
+### Massive Token & Latency Drop on Lightweight Everyday Tasks (`~80%` of Developer Workload)
+
+In real-world software engineering, ~80% of prompts are lightweight actions (doc summaries, variable renames, typo fixes, 1–2 file bugfixes, CLI flags, unit tests) that do **not** require frontier `Gemini 4 Carbon (High)` planning or `Claude Opus 5.5` full-swarm review:
+
+| Routing Profile & Workload Share | Representative Tasks (`A01–A16`, EN & CZ) | Active Swarm Topology & Effort (`/asw`) | Static `asw_xhigh` `effective_tokens` | Adaptive `/asw` `effective_tokens` | Token Drop | Latency Drop (`asw_xhigh ➔ /asw`) |
+| :--- | :--- | :--- | ---: | ---: | :---: | :---: |
+| **`C0_NANO`** (`d < 0.22` · `5` tasks) | Doc summarization (`-97.5%`), variable rename, `README.md` typo, status lookup, docstring | `solo_fast` · `Hydrogen (Low)` (`flash_lite` read / `flash` + `CoD low` edit) + deterministic L1/`Floor Guard` (`0` LLM review tok) | `80,150.0` | **`4,806.0`** (`400.5–1,335` / task) | **`-94.00%`** | **`297.41s ➔ 7.07s` (`-97.62%`)** |
+| **`C1_LIGHT`** (`0.22 <= d < 0.50` · `6` tasks) | Bounded 1-file bugfix, CLI flag, unit test, routine refactor | `exec_plus_light_opponent` · `Hydrogen (Med)` + **`Neon (Low)` (`asw-reviewer-lite`)** + `Floor Guard` + `STING` (*skips `Carbon` & `Opus`*) | `129,843.0` | **`28,931.1`** (`4,821.9` / task) | **`-77.72%`** | **`469.05s ➔ 41.92s` (`-91.06%`)** |
+| **🟢 Combined Lightweight (`C0 + C1` · `11/16` tasks)** | **Everyday routine tasks (`~69–80%` of prompts)** | **Zero `Carbon High` / `Opus 5.5` burn unless safety cascade fires** | **`209,993.0`** | **`33,737.1`** | **`-83.93%`** | **`766.47s ➔ 48.99s` (`-93.61%` · `15.6×` faster)** |
+| **`C2_STANDARD`** (`0.50 <= d < 0.78` · `3` tasks) | Multi-file API + DB + UI feature, webhook + infra E2E | `lean_quad_swarm` · `Neon (High)` planner/opponent + per-wave `TAB` `Hydrogen` + `invoke_opus_reviewer.py` | `88,966.5` | **`54,967.2`** | **`-38.22%`** | **`314.64s ➔ 120.59s` (`-61.67%`)** |
+| **`C3_FRONTIER`** (`d >= 0.78` or Safety Floor · `2` tasks) | JWT/RBAC auth overhaul, async race + quant/ML math | `full_quad_frontier` · `Carbon (High)` + `Hydrogen (High)` + `Claude Opus 5.5` + `Neon (High)` | `76,944.0` | **`64,200.0`** | **`-16.56%`** | **`268.51s ➔ 179.90s` (`-33.00%`)** |
+| **🏆 Full 16-Task 80/20 Suite (`A01–A16`)** | **Complete bilingual EN/CZ benchmark (`290k` vs. `546k` raw tok)** | **Automatic `C0..C3` vs. static `asw_xhigh` baseline** | **`375,903.5`** | **`152,904.3`** | **`-59.32%`** (`-46.80%` raw) | **`1,349.61s ➔ 349.49s` (`-74.10%` · `3.86×` faster)** |
+
+<details>
+<summary><b>🛡️ Zero-Quality-Drop Proof (`SWE-MiniBench-5` `50/50`), 5-Trigger Safety Cascade (`100%` Trap Recall), `/asw_xhigh` &amp; Proactive `&lt;= 3%` Quota Guard</b></summary>
+<br/>
+
+- **`SWE-MiniBench-5` (`T1..T5`) Quality Holdout Cross-Evaluation (`0.0%` Quality Drop):** Running materialized `T1..T5` repositories under Adaptive `/asw` vs. static `asw_xhigh` achieved identical **`5/5` (`100%`) task completion** and **`50/50` holdout assertions passed (`quality_drop_pct = 0.0%`)**—routing `T2` (`cfgdag`), `T4` (`ratelimit`), and `T5` (`outbox`) cleanly through `C1_LIGHT` while keeping high-risk `T1` (`gateway` multi-tenant ledger) and `T3` (`quantbt` financial math) on `C3_FRONTIER`.
+- **5-Trigger Upward Safety Cascade (`4/4` = `100.0%` Trap Recall, `0` False Positives):** Even if a prompt looks trivial (e.g., `"Fix typo"`), `evaluate_cascade_escalation` (`invoke_opus_reviewer.py --evaluate-cascade`) automatically escalates `C0_NANO`/`C1_LIGHT` to full **`C3_FRONTIER` (`Neon High + Claude Opus 5.5`)** on any of 5 triggers:
+  1. `deceptive_high_risk_diff` — diff touches `auth`, `crypto`, `jwt`, `rbac`, `security`, `payment`, `concurrency`, or `migration` paths;
+  2. `test_failure_strikes>=2` — `>= 2` consecutive test failures during leaf implementation;
+  3. `floor_guard_violation` — any diff-scoped `Floor Guard` lint/type suppression or ratchet regression;
+  4. `sting_mutation_score<0.75` — AST mutation kill rate drops below `0.75`;
+  5. `reviewer_escalate_to_high` — `asw-reviewer-lite` (`Neon Low`) emits `ESCALATE_TO_HIGH`.
+- **Full Repository Test & Mutation Verification (`282` Tests, `STING = 1.0000`):** Verified by **`282` automated tests (`216` subtests) across `26` test suites** (`tests/test_adaptive_effort_routing.py`, `tests/test_decision_router.py`, `tests/test_opus_reviewer.py`, `tests/test_omniroute_integration.py`) with **`1.0000` (`100%`) STING AST mutant kill rate** across all modified Python modules.
+- **Legacy Full-High Escape Hatch (`/asw_xhigh`, Skill `#204`):** Invoking `/asw_xhigh`, `asw_xhigh`, `/asw-xhigh`, or `--xhigh` bypasses adaptive downscaling (`adaptive_bypassed = true`) and locks full `C3_FRONTIER` (`xhigh`) across planner, executor, and reviewer; setting `ASW_ADAPTIVE_EFFORT_ENABLED=0` disables adaptive routing globally.
+- **Proactive `<= 3.0%` Critical Quota Minimum Guard (`omniroute` + Statusline/Hook Bridge):** `asw-statusline.mjs` writes an atomic, secret-redacted quota snapshot (`~/.gemini/.asw-quota-snapshot.json`) and `asw-hook.mjs` + `omniroute_guard.py` check `remaining_pct <= 3.0%` on **every `PreInvocation` (`invocationNum >= 1`)** *before* Antigravity hits a `0%` (`429 RESOURCE_EXHAUSTED`) turn freeze—prompting the user in **clean English by default** (`"Your quota has reached a critical minimum..."`) or automatically adapting to the user's task language to choose between auto-discovered local LLMs (`Ollama`, `LM Studio`, `llama.cpp`, `vLLM`), a custom local/LAN URL, consented `OmniRoute` (`127.0.0.1:20128/v1`) free models, or saving a zero-external-token checkpoint (`auto_switched = False`).
 
 </details>
 
@@ -237,7 +283,7 @@ Antigravity Swarm Coordinator incorporates a local System 1 Decision Engine (`de
 
 - **Automatic Mode & Tier Routing (CZ/EN):** Evaluates developer prompts (even when explicit `/asw*` commands are omitted) to classify execution modes (Mode 0–5) and assign the appropriate Quad-Model tier (`Gemini 4 Carbon High` for planning/research vs `Gemini 4 Hydrogen High` for implementation).
 - **Automated UI/GUI Verification Triggering:** Detects UI/frontend modification intents (`noul >= 0.75`), automatically enforcing `requires_gui_verification` and localhost Playwright/browser testing.
-- **Active Skill Budget Selection (Word-Boundary + Negative-Example Routing):** Bounded skill routing returning `<= 8` relevant skills from the 203-skill Golden Catalog (including `context-hub` for external API/SDK tasks and `rea-reference-recon` for reference-product cloning), eliminating substring false positives via word-boundary matching and `SKILL_NEGATIVE_EXAMPLES` disambiguation. Verified on the live 30-prompt bilingual EN/CZ benchmark (`python .antigravity/scripts/decision_router.py --benchmark-routing`): **`38.0% -> 100.0%` Precision@k**, **`F1: 0.4399 -> 1.0000`**, **`-69.14%` false-positive rate**, and **`0.0` `opt_tokens`**.
+- **Active Skill Budget Selection (Word-Boundary + Negative-Example Routing):** Bounded skill routing returning `<= 8` relevant skills from the 204-skill Golden Catalog (including `context-hub` for external API/SDK tasks, `rea-reference-recon` for reference-product cloning, and `asw_xhigh` for legacy full-High/xhigh escape), eliminating substring false positives via word-boundary matching and `SKILL_NEGATIVE_EXAMPLES` disambiguation. Verified on the live 30-prompt bilingual EN/CZ benchmark (`python .antigravity/scripts/decision_router.py --benchmark-routing`): **`38.0% -> 100.0%` Precision@k**, **`F1: 0.4399 -> 1.0000`**, **`-69.14%` false-positive rate**, and **`0.0` `opt_tokens`**.
 - **Adaptive Spec-Kit Clarify Gate (`< 5 ms`, `opt_tokens = 0.0`):** Scores prompt technical specificity (`specificity_score`) and ranks missing decision dimensions (`scope_actors`, `data_persistence`, `auth_security`, `external_integration`, `ux_state_flow`) by `Impact * Uncertainty`. Detailed technical prompts (`specificity_score >= 3`), bugfixes/tracebacks (with hypothetical-clause masking so illustrative examples never falsely activate `asw-debug`), refactors, cleanups, Mode 0/1/2/4 tasks, `/asw-start-work`, `/asw-review`, and `--no-clarify` fast-pass with zero questions; broad underspecified Mode 3/Mode 5 tasks (or explicit `/asw-clarify`) trigger repository- and Obsidian-first grounding plus a single `<= 3` `ask_question` batch.
 - **Review Finding Triage:** Classifies review findings in `step-04-review` to `[patch]`, `[bad_plan]`, or `[defer]` based on defect severity.
 - **VRAM-Aware Hardware Device Selector (`select_optimal_device`):** Inspects GPU VRAM and compute capability via `nvidia-smi`. Automatically selects `"cuda"` when free VRAM `>= 2048 MiB` and total VRAM `>= 4096 MiB` (compute capability `>= 7.0`), and safely falls back to `"cpu"` (`max_loaded=1`) on low-VRAM GPUs like NVIDIA GTX 1060 3GB (`~600 MiB` free) to prevent CUDA OOM crashes.
@@ -481,19 +527,22 @@ antigravity_swarm_coordinator/
 │
 ├── assets/
 │   ├── token-efficiency-dashboard.svg # Animated Dark/Light SVG token telemetry dashboard for GitHub
-│   └── quality-benchmark-telemetry.svg # Animated Dark/Light SVG SWE-MiniBench-5 quality & token telemetry
+│   ├── quality-benchmark-telemetry.svg # Animated Dark/Light SVG SWE-MiniBench-5 quality & token telemetry
+│   └── adaptive-effort-telemetry.svg  # Animated Dark/Light SVG adaptive effort & latency telemetry
 ├── docs/
 │   ├── token-calculator.html          # Self-contained interactive HTML5 token savings slider calculator
-│   └── quality-benchmark-report.json  # Redacted live SWE-MiniBench-5 dual-arm evaluation report
+│   ├── quality-benchmark-report.json  # Redacted live SWE-MiniBench-5 dual-arm evaluation report
+│   └── adaptive-effort-benchmark.json # Stratified 16-task + 4-trap + SWE-MiniBench-5 adaptive effort report
 │
 ├── global_entrypoint/
 │   └── GEMINI.md                      # Global instructions deployed to ~/.gemini/GEMINI.md & ~/.agents/AGENTS.md
 │
 ├── core_framework/                    # Long-Horizon V4.1 + Harness² Governance Framework
-│   ├── agents/                        # Native Antigravity Claude Opus 5.5 subagent TOMLs
+│   ├── agents/                        # Native Antigravity Claude Opus 5.5 & Neon subagent TOMLs
 │   │   ├── asw-plan-audit.toml        # Pre-Execution Plan Opposition Auditor (claude-opus-5-5)
 │   │   ├── asw-opposition-reviewer.toml # Adversarial Diff & QA Reviewer (claude-opus-5-5)
-│   │   └── asw-reviewer.toml          # Release & Functional Reviewer (claude-opus-5-5)
+│   │   ├── asw-reviewer.toml          # Release & Functional Reviewer (claude-opus-5-5)
+│   │   └── asw-reviewer-lite.toml     # Light Opponent Reviewer for C1_LIGHT (gemini-4-neon-low)
 │   ├── harness2/                      # Vendored & cross-platform Google Research Harness² engine
 │   │   ├── core/                      # tree, recursion, selection, library, ledger, proposer, spec
 │   │   ├── substrate/                 # antigravity.py (ANTIGRAVITY_SURFACE), codex.py, opencode.py
@@ -512,7 +561,7 @@ antigravity_swarm_coordinator/
 │   │   ├── mutation_verifier.py       # Zero-LLM diff-scoped AST mutation gate (score >= 0.75)
 │   │   ├── run_harness_adapt.py       # Harness² recursive adaptation CLI runner
 │   │   ├── sync_harness_experience.py # Path-independent Obsidian Vault experience sync
-│   │   ├── curate_skill_catalog.py    # Curates & normalizes the 203-skill Golden Catalog
+│   │   ├── curate_skill_catalog.py    # Curates & normalizes the 204-skill Golden Catalog
 │   │   ├── rea_bridge.py              # CLI-first morluto/rea bridge, TOON projection & Dual-Track fallback
 │   │   ├── validate_program_state.py  # Strict mechanical program state & task graph validator
 │   │   ├── validate_agent_setup.py    # Runtime environment setup verification
@@ -522,7 +571,7 @@ antigravity_swarm_coordinator/
 │   │   ├── quality_benchmark.py       # SWE-MiniBench-5 hermetic benchmark, isolation & 4-tier evaluator
 │   │   └── migrate_v4_to_v4_1.py      # Migration script from V4 to V4.1
 │   ├── semantic/                      # Python semantic integrity engine (auditor, claims, memory, etc.)
-│   ├── skills/                        # All 203 curated Multi-Domain Golden Catalog skills (9 domains)
+│   ├── skills/                        # All 204 curated Multi-Domain Golden Catalog skills (9 domains)
 │   └── templates/                     # Project control-plane templates (Modes 2, 3, and 5)
 │
 ├── plugins/
@@ -533,7 +582,7 @@ antigravity_swarm_coordinator/
 │       ├── scripts/                   # ESM/Node.js hook, RTK rewriter, LSP, and status scripts
 │       └── skills/                    # ASW utility skills (asw-plan, asw-loop, asw-harness-adapt, ...)
 │
-├── tests/                             # 241 automated verification tests across 19 suites
+├── tests/                             # 282 automated verification tests across 26 suites
 │   ├── test_token_economizer.py       # EnvFacts lifecycle, TurnGuard, EnvelopeTracker & effective_tokens
 │   ├── test_token_economizer_e2e.py   # Hook channel hygiene & 6-session A/B token benchmark
 │   ├── test_quality_benchmark.py      # SWE-MiniBench-5 oracle, 8-tool isolation, 4-tier & README parity
@@ -546,7 +595,7 @@ antigravity_swarm_coordinator/
 │   ├── test_experience_obsidian_sync.py # Continual learning & Obsidian Vault sync
 │   ├── test_context_hub_integration.py # Context Hub (@aisuite/chub) firewall, routing, vault sync & E2E
 │   ├── test_rea_bridge.py             # morluto/rea CLI bridge, Node admission, TOON projection & SaaS fallback
-│   ├── test_skill_catalog_curation.py # 203-skill Golden Catalog, Windows RTK find guard & BOM bounds
+│   ├── test_skill_catalog_curation.py # 204-skill Golden Catalog, Windows RTK find guard & BOM bounds
 │   ├── test_cross_platform_installer.py # macOS/Windows/Linux installer & runtime discovery
 │   └── test_path_independence.py      # Zero hardcoded user paths across the repository
 │
@@ -555,7 +604,7 @@ antigravity_swarm_coordinator/
 
 ---
 
-## 🛠️ Bundled 203-Skill Multi-Domain Golden Catalog (`core_framework/skills/`)
+## 🛠️ Bundled 204-Skill Multi-Domain Golden Catalog (`core_framework/skills/`)
 
 ### Why We Audited & Curated This Complete Skill Pack (Solving the Context-Window Bloat Problem)
 
@@ -570,15 +619,15 @@ The internet and open-source AI repositories are flooded with massive packs of *
    - **25 unfilled boilerplate templates** whose description literally read `"One sentence - what this skill does and when to invoke it"`,
    - **Hundreds of overlapping micro-variants** (e.g., 46 overlapping SEO micro-skills and 184 overlapping UI style stubs), plus **18 files with UTF-8 BOMs (`\xef\xbb\xbf`)** that broke strict YAML frontmatter parsers.
 
-To solve this permanently, we conducted a **full audit, deduplication, and frontmatter normalization**, distilling a **complete, self-contained 203-Skill Multi-Domain Golden Catalog** bundled directly inside `core_framework/skills/`:
+To solve this permanently, we conducted a **full audit, deduplication, and frontmatter normalization**, distilling a **complete, self-contained 204-Skill Multi-Domain Golden Catalog** bundled directly inside `core_framework/skills/`:
 
-- **Zero Context Truncation (100% Indexed):** All 203 skills are UTF-8 BOM-free and normalized to a crisp, high-signal single-line `description` (`<= 100` characters, `<= 120` limit). The entire 203-skill index fits comfortably inside Antigravity IDE's startup customization budget with **0 excluded skills**.
+- **Zero Context Truncation (100% Indexed):** All 204 skills are UTF-8 BOM-free and normalized to a crisp, high-signal single-line `description` (`<= 100` characters, `<= 120` limit). The entire 204-skill index fits comfortably inside Antigravity IDE's startup customization budget with **0 excluded skills**.
 - **On-Demand Loading (Max 8 Active Skills Budget):** Full `SKILL.md` bodies are **never** preloaded into the prompt. Instead, `swarm-coordinator` and `skill-router` load only the **1–8 relevant skills on demand** for the active task, keeping the model's context window clean and sharp.
 - **Complete Multi-Domain Coverage Out of the Box:** Because real-world projects span far more than just writing code, this single audited pack equips Antigravity across **all 9 operational domains**—from software engineering, Odoo ERP, and embedded firmware to legal/GDPR compliance, executive presentations/Office docs, product strategy, hardware BOM sourcing, marketing/SEO/GEO, 3D UI/UX, and quantitative research:
 
 | # | Domain | Count | Included Skills (Highlights) |
 | :--- | :--- | :---: | :--- |
-| **1** | **Swarm Coordinator, ASW, Context Hub & Obsidian Memory (Core)** | **46** | All 21 Coordinator & V4.1 Semantic Auditor skills (`swarm-coordinator`, `skill-router`, `program-state-controller`, `opposition-reviewer`, `completion-auditor`, `invariant-auditor`, `report-consistency-auditor`, `research-validity-auditor`, `semantic-completion-auditor`, etc.), all 17 `asw*` skills (`asw`, `asw-harness-adapt`, etc.), `context-hub` (`@aisuite/chub` live API docs & annotation loop), `rea-reference-recon` (`morluto/rea` reference-product recon), `rtk-token-killer` (CLI proxy), and 6 `obs-memory` / `obsidian-*` / `agent-memory` skills |
+| **1** | **Swarm Coordinator, ASW, Context Hub & Obsidian Memory (Core)** | **48** | All 21 Coordinator & V4.1 Semantic Auditor skills (`swarm-coordinator`, `skill-router`, `program-state-controller`, `opposition-reviewer`, `completion-auditor`, `invariant-auditor`, `report-consistency-auditor`, `research-validity-auditor`, `semantic-completion-auditor`, etc.), all 18 `asw*` skills (`asw`, `asw_xhigh` `#204`, `asw-harness-adapt`, etc.), `context-hub` (`@aisuite/chub` live API docs & annotation loop), `rea-reference-recon` (`morluto/rea` reference-product recon), `rtk-token-killer` (CLI proxy), and 6 `obs-memory` / `obsidian-*` / `agent-memory` skills |
 | **2** | **Legal, Contracts, GDPR, Compliance & Regulatory** | **9** | `lex` (EU/US/CA legal analysis & contracts), `legal-advisor`, `employment-contract-templates`, `gdpr-data-handling`, `privacy-by-design`, `pci-compliance`, `fda-medtech-compliance-auditor`, `customs-trade-compliance`, `security-compliance-compliance-check` |
 | **3** | **Presentations, Slides, Office Documents & Diagrams** | **13** | `pptx-official`, `pptx-deck-creation`, `frontend-slides`, `docx-official`, `xlsx-official`, `pdf-official`, `document-extraction`, `writer`, `calc`, `mermaid-expert`, `c4-container`, `data-storytelling`, `professional-proofreader` |
 | **4** | **Project, Product, Strategy, Finance & Hardware Sourcing** | **17** | `product-manager-toolkit`, `concise-planning`, `planning-with-files`, `brain-to-docs`, `architecture-decision-records`, `osterwalder-canvas-architect`, `kotler-macro-analyzer`, `moatmri`, `market-sizing-analysis`, `startup-financial-modeling`, `kpi-dashboard-design`, `pricing-strategy`, `launch-strategy`, `linear-claude-skill`, `github`, `inventory-demand-planning`, `electronics-sourcing` |
@@ -592,7 +641,7 @@ To solve this permanently, we conducted a **full audit, deduplication, and front
 
 ## 🚀 Cross-Platform Installation (Apple macOS, Windows & Linux)
 
-Installing the repository automatically deploys the global `GEMINI.md` / `AGENTS.md` prompt, **all 203 curated Multi-Domain Golden Catalog skills**, the `antigravity-swarm` plugin, and the native `Claude Opus 5.5` reviewer subagent configurations.
+Installing the repository automatically deploys the global `GEMINI.md` / `AGENTS.md` prompt, **all 204 curated Multi-Domain Golden Catalog skills**, the `antigravity-swarm` plugin, and the native `Claude Opus 5.5` reviewer subagent configurations.
 
 ### 🍎 Apple macOS (Apple Silicon M1/M2/M3/M4 & Intel) / Linux
 
@@ -601,7 +650,7 @@ Run `install.sh` (or `python3 install.py` directly) from Terminal:
 ```bash
 chmod +x install.sh
 
-# 1. Install global coordinator, all 203 skills, and ASW plugin (and prune any duplicate old skills):
+# 1. Install global coordinator, all 204 skills, and ASW plugin (and prune any duplicate old skills):
 ./install.sh --clean-skills
 
 # 2. Or install globally AND deploy .antigravity into a target project repository:
@@ -613,7 +662,7 @@ chmod +x install.sh
 Run `install.ps1` (or `python install.py` directly) from PowerShell:
 
 ```powershell
-# 1. Install global coordinator, all 203 skills, and ASW plugin (and prune any duplicate old skills):
+# 1. Install global coordinator, all 204 skills, and ASW plugin (and prune any duplicate old skills):
 .\install.ps1 -CleanSkills
 
 # 2. Or install globally AND deploy .antigravity into a target project repository:
@@ -622,7 +671,7 @@ Run `install.ps1` (or `python install.py` directly) from PowerShell:
 
 ### What the Installer Deploys
 1. Backs up any existing `~/.gemini/GEMINI.md` to `GEMINI.md.bak` and installs `~/.gemini/GEMINI.md` and `~/.agents/AGENTS.md`.
-2. Installs **all 203 curated skills** into `~/.gemini/config/skills/`, `~/.gemini/antigravity-ide/skills/`, and `~/.agents/skills/` (and removes old duplicate bloat when `--clean-skills` / `-CleanSkills` is passed).
+2. Installs **all 204 curated skills** into `~/.gemini/config/skills/`, `~/.gemini/antigravity-ide/skills/`, and `~/.agents/skills/` (and removes old duplicate bloat when `--clean-skills` / `-CleanSkills` is passed).
 3. Deploys the ASW plugin and native `Claude Opus 5.5` reviewer subagent TOMLs to `~/.gemini/config/plugins/antigravity-swarm/`.
 4. Automatically resolves Antigravity's native runtime binary on both **macOS** (`/Applications/Antigravity.app/...`, `~/Applications/Antigravity.app/...`, `/opt/homebrew/bin/agy`) and **Windows** (`%LOCALAPPDATA%/Programs/antigravity/...`).
 5. (Optional) Copies `.antigravity/` (including `harness2/`) into your target project repository.

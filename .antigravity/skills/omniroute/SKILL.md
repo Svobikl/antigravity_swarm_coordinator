@@ -19,8 +19,12 @@ Safely route overflow or exhausted-subscription tasks through a **local loopback
 
 ## 2. Mandatory User Consent Invariant (Never Auto-Switch)
 
-- When subscription or quota exhaustion is detected (`429 Too Many Requests`, `RESOURCE_EXHAUSTED`, `insufficient_quota`, `credit balance is too low`, `quota_exhausted`, `subscription_limit_reached`, `ANTIGRAVITY_SUBSCRIPTION_EXHAUSTED=1`), **never switch models automatically** — even if `auto_switch: true` or `auto_switch_free_models: true` is configured.
-- Always invoke `ask_question` via `python .antigravity/scripts/omniroute_guard.py --check --task-id "<id>" --json` offering 3 explicit options:
+- When subscription or quota exhaustion is detected (`429 Too Many Requests`, `RESOURCE_EXHAUSTED`, `insufficient_quota`, `credit balance is too low`, `quota_exhausted`, `Your quota has reached`, `Individual quota reached`, `subscription_limit_reached`, `ANTIGRAVITY_SUBSCRIPTION_EXHAUSTED=1`), **never switch models automatically** — even if `auto_switch: true` or `auto_switch_free_models: true` is configured.
+- **Proactive `<= 3%` Critical Minimum Quota Guard (`DEFAULT_CRITICAL_QUOTA_PCT = 3.0`, env `ASW_CRITICAL_QUOTA_PCT`):**
+  - `asw-statusline.mjs` atomically persists fresh secret-free quota telemetry to `~/.gemini/.asw-quota-snapshot.json` (`ASW_QUOTA_SNAPSHOT_PATH`).
+  - `asw-hook.mjs` inspects live/snapshot quota on every `PreInvocation` (both `invocationNum === 1` and `invocationNum > 1`) and injects `"Your quota has reached a critical minimum..."` (default English, or localized to the user's task language) before `0%` blocks the LLM turn.
+  - `asw-stop-check.mjs` captures `ERROR` + `429`/`Your quota has reached`/`Individual quota reached` into `.asw/state/quota-exhausted-checkpoint.json` (zero-token, never loops) so the next `PreInvocation` prompts immediately.
+- Always invoke `ask_question` via `python .antigravity/scripts/omniroute_guard.py --check --task-id "<id>" --json` (or `--remaining-pct 2.5 --user-prompt "<prompt>"` / `--quota-snapshot <path>` / `--lang <en|cs>`) offering 3 explicit options:
   1. `decline_preserve_privacy` — **Decline OmniRoute & free models**: preserve 100% data privacy, save a local checkpoint (`external_tokens_sent=0`), and pause.
   2. `approve_local_only` — **Use local OmniRoute (`ollama/*` / LM Studio)** on `127.0.0.1:20128/v1` (`external_tokens_sent=0`, `scope="current-task"`).
   3. `approve_free_cloud` — **Use a user-selected free cloud model** (`qwen3-coder-plus`, `deepseek-r1`, `kimi-k2-thinking`, `gemini-flash`), strictly scoped to `current-task` in `.asw/state/omniroute_consent.json`.

@@ -497,10 +497,22 @@ def _rmtree_force(path: Path) -> None:
     """Recursively remove a directory tree safely on both Windows and POSIX."""
     if not path.exists():
         return
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(path, onexc=_handle_remove_readonly)
-    else:
-        shutil.rmtree(path, onerror=_handle_remove_readonly)
+    for attempt in range(5):
+        try:
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(path, onexc=_handle_remove_readonly)
+            else:
+                shutil.rmtree(path, onerror=_handle_remove_readonly)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.1)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) in (5, 32) and attempt < 4:
+                time.sleep(0.1)
+                continue
+            raise
 
 
 def _copy_ignore(_directory: str, entries: list[str]) -> set[str]:

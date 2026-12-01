@@ -13,7 +13,7 @@ CORE_COORDINATOR_SKILLS = frozenset({
     "completion-auditor", "documentation-handoff-agent",
     "invariant-auditor", "report-consistency-auditor",
     "research-validity-auditor", "semantic-completion-auditor",
-    "asw", "asw-cleanup", "asw-comment-check", "asw-debug", "asw-goal",
+    "asw", "asw_xhigh", "asw-cleanup", "asw-comment-check", "asw-debug", "asw-goal",
     "asw-harness-adapt", "asw-loop", "asw-lsp", "asw-plan", "asw-programming",
     "asw-refactor", "asw-remove-ai-slops", "asw-review", "asw-rules",
     "asw-start-work", "asw-test-gui", "asw-ui-ux", "rtk-token-killer", "context-hub", "obs-memory", "agent-memory", "agent-memory-mcp",
@@ -48,12 +48,12 @@ class TestSkillCatalogCuration(unittest.TestCase):
         self.ag_dir = self.home / ".agents" / "skills"
 
     def test_catalog_size_under_antigravity_budget(self):
-        """Global skill catalog must contain exactly 203 curated skills (strictly <= 215 budget)."""
+        """Global skill catalog must contain exactly 204 curated skills (strictly <= 215 budget)."""
         cfg_skills = {d.name for d in self.cfg_dir.iterdir() if d.is_dir()}
         self.assertEqual(
             len(cfg_skills),
-            203,
-            f"Expected exactly 203 curated skills in .gemini/config/skills, found {len(cfg_skills)}",
+            204,
+            f"Expected exactly 204 curated skills in .gemini/config/skills, found {len(cfg_skills)}",
         )
         ide_skills = {d.name for d in self.ide_dir.iterdir() if d.is_dir()}
         ag_skills = {d.name for d in self.ag_dir.iterdir() if d.is_dir()}
@@ -193,6 +193,7 @@ class TestSkillCatalogCuration(unittest.TestCase):
     def test_antigravity_plugin_root_hooks_md_agents_and_hydrogen_escalation_gate(self):
         """Verifies Antigravity native plugin root hooks.json, 8 subagent .md files, lastUserInput/workspacePaths hook parsing, and mandatory invoke_subagent escalation gate in /asw."""
         import json
+        import os
         import subprocess
         import tempfile
 
@@ -209,11 +210,12 @@ class TestSkillCatalogCuration(unittest.TestCase):
             self.assertIn("./scripts/asw-hook.mjs", json.dumps(hooks_data))
             self.assertIn("edit_file", json.dumps(hooks_data))
 
-        # 2. All 8 native Antigravity subagent .md definitions must exist with subagent: true & mainAgent: false
+        # 2. All 9 native Antigravity subagent .md definitions must exist with subagent: true & mainAgent: false
         expected_agents = {
             "asw-planner.md",
             "asw-implementer.md",
             "asw-reviewer.md",
+            "asw-reviewer-lite.md",
             "asw-opposition-reviewer.md",
             "asw-plan-audit.md",
             "asw-explorer.md",
@@ -246,38 +248,44 @@ class TestSkillCatalogCuration(unittest.TestCase):
 
         # 4. asw-hook.mjs must parse Antigravity's native lastUserInput and skip invocationNum > 1
         hook_script = plugin_src / "scripts" / "asw-hook.mjs"
-        res_turn1 = subprocess.run(
-            ["node", str(hook_script)],
-            input=json.dumps({
-                "invocationNum": 1,
-                "modelName": "gemini-4-hydrogen",
-                "lastUserInput": "/asw implement new feature in acme_analytics",
-            }),
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(res_turn1.returncode, 0)
-        out_turn1 = json.loads(res_turn1.stdout)
-        injected = out_turn1.get("injectSteps", [{}])[0].get("userMessage", "")
-        self.assertIn("ASW LOOP MODE ENABLED!", injected)
-        self.assertIn("MANDATORY SUBAGENT & MODEL-TIER ESCALATION GATE", injected)
-        self.assertIn("invoke_subagent", injected)
+        with tempfile.TemporaryDirectory() as iso_tmp:
+            iso_env = dict(os.environ)
+            iso_env["ASW_QUOTA_SNAPSHOT_PATH"] = str(Path(iso_tmp) / "missing-quota-snapshot.json")
+            iso_env["ASW_QUOTA_ALERT_STATE_PATH"] = str(Path(iso_tmp) / "quota-alert-state.json")
+            res_turn1 = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 1,
+                    "modelName": "gemini-4-hydrogen",
+                    "lastUserInput": "/asw implement new feature in acme_analytics",
+                }),
+                env=iso_env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res_turn1.returncode, 0)
+            out_turn1 = json.loads(res_turn1.stdout)
+            injected = out_turn1.get("injectSteps", [{}])[0].get("userMessage", "")
+            self.assertIn("ASW LOOP MODE ENABLED!", injected)
+            self.assertIn("MANDATORY SUBAGENT & MODEL-TIER ESCALATION GATE", injected)
+            self.assertIn("invoke_subagent", injected)
 
-        # Negative test: invocationNum > 1 within the same turn must return {} (no repeated spam)
-        res_turn2 = subprocess.run(
-            ["node", str(hook_script)],
-            input=json.dumps({
-                "invocationNum": 2,
-                "modelName": "gemini-4-hydrogen",
-                "lastUserInput": "/asw implement new feature in acme_analytics",
-            }),
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(res_turn2.returncode, 0)
-        self.assertEqual(json.loads(res_turn2.stdout), {})
+            # Negative test: invocationNum > 1 within the same turn must return {} (no repeated spam)
+            res_turn2 = subprocess.run(
+                ["node", str(hook_script)],
+                input=json.dumps({
+                    "invocationNum": 2,
+                    "modelName": "gemini-4-hydrogen",
+                    "lastUserInput": "/asw implement new feature in acme_analytics",
+                }),
+                env=iso_env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res_turn2.returncode, 0)
+            self.assertEqual(json.loads(res_turn2.stdout), {})
 
         # 5. asw-stop-check.mjs must resolve workspacePaths[0] when cwd is the plugin directory
         stop_script = plugin_src / "scripts" / "asw-stop-check.mjs"
@@ -1483,7 +1491,7 @@ class TestSkillCatalogCuration(unittest.TestCase):
         self.assertTrue(ste_playbook["ok"], f"recon-playbook.md STE-100 violations: {ste_playbook['violations']}")
 
     def test_curate_catalog_size_guard_and_mirror_parity(self):
-        """curate_catalog must reject catalog sizes != 203 and maintain byte-identical repo mirrors."""
+        """curate_catalog must reject catalog sizes != 204 and maintain byte-identical repo mirrors."""
         import importlib.util
         from unittest import mock
 
@@ -1502,11 +1510,73 @@ class TestSkillCatalogCuration(unittest.TestCase):
         spec.loader.exec_module(curate_mod)
 
         res = curate_mod.curate_catalog(dry_run=True)
-        self.assertEqual(res["golden_target"], 203)
+        self.assertEqual(res["golden_target"], 204)
 
         with mock.patch.dict(curate_mod.GOLDEN_CATALOG, {"temp-extra-skill": "Temporary test skill description."}):
             with self.assertRaises(ValueError):
                 curate_mod.curate_catalog(dry_run=True)
+
+    def test_m6_asw_xhigh_skill_mirrors_hook_lock_and_asw_docs(self):
+        """M6: Skill #204 (asw_xhigh) exists across repo & home mirrors, /asw_xhigh locks full-High/xhigh, and asw/SKILL.md contrasts adaptive vs asw_xhigh."""
+        import json
+        import subprocess
+
+        repo_root = Path(__file__).resolve().parent.parent
+        xhigh_roots = [
+            repo_root / "core_framework" / "skills" / "asw_xhigh" / "SKILL.md",
+            repo_root / "plugins" / "antigravity-swarm" / "skills" / "asw_xhigh" / "SKILL.md",
+            self.cfg_dir / "asw_xhigh" / "SKILL.md",
+            self.ide_dir / "asw_xhigh" / "SKILL.md",
+            self.ag_dir / "asw_xhigh" / "SKILL.md",
+        ]
+        ref_bytes: bytes | None = None
+        for md in xhigh_roots:
+            self.assertTrue(md.is_file(), f"Missing asw_xhigh SKILL.md at {md}")
+            raw = md.read_bytes()
+            self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), f"BOM found in {md}")
+            self.assertNotIn(b"\r", raw, f"CRLF found in {md}")
+            if ref_bytes is None:
+                ref_bytes = raw
+            else:
+                self.assertEqual(raw, ref_bytes, f"asw_xhigh SKILL.md out of sync at {md}")
+            txt = raw.decode("utf-8")
+            self.assertIn("name: asw_xhigh", txt)
+            self.assertIn("xhigh", txt)
+            self.assertIn("C3_FRONTIER", txt)
+
+        for asw_md in (
+            repo_root / "core_framework" / "skills" / "asw" / "SKILL.md",
+            repo_root / "plugins" / "antigravity-swarm" / "skills" / "asw" / "SKILL.md",
+            self.cfg_dir / "asw" / "SKILL.md",
+            self.ide_dir / "asw" / "SKILL.md",
+            self.ag_dir / "asw" / "SKILL.md",
+        ):
+            self.assertTrue(asw_md.is_file(), f"Missing asw/SKILL.md at {asw_md}")
+            asw_txt = asw_md.read_text(encoding="utf-8")
+            self.assertIn("asw_xhigh", asw_txt, f"{asw_md} must document legacy full-High escape /asw_xhigh")
+            self.assertIn("C0_NANO", asw_txt, f"{asw_md} must document adaptive 4-profile routing")
+
+        hook_script = repo_root / "plugins" / "antigravity-swarm" / "scripts" / "asw-hook.mjs"
+        res = subprocess.run(
+            ["node", str(hook_script)],
+            cwd=str(repo_root),
+            input=json.dumps({
+                "invocationNum": 1,
+                "modelName": "gemini-4-hydrogen",
+                "lastUserInput": "/asw_xhigh fix typo in README",
+                "cwd": str(repo_root),
+            }),
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        msg = json.loads(res.stdout).get("injectSteps", [{}])[0].get("userMessage", "")
+        self.assertIn("ASW LOOP MODE ENABLED!", msg)
+        self.assertIn("FULL-HIGH/XHIGH LOCKED (asw_xhigh)", msg)
+        self.assertIn("Profile: C3_FRONTIER", msg)
+        self.assertIn("full_quad_frontier", msg)
+        self.assertIn("--effort xhigh", msg)
 
 
 if __name__ == "__main__":

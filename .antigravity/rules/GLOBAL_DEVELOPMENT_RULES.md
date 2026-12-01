@@ -684,3 +684,17 @@ Final Handoff
    - Strictly forbid `mitm`, `wreq-js`, `tls_spoofing`, `CORS_ORIGIN=*`, `*.trycloudflare.com`, `omniroute.online` relays, and remote plaintext `http://`.
 3. **3-Way Claude Opus 5.5 Exhaustion Choice:**
    - Offer: (1) `neon_carbon` *(Recommended default)* (`invoke_opus_reviewer.py` + Gemini 4 Neon/Carbon High, `external_tokens_sent=0`), (2) `omniroute:<model>` (secret-redacted `ARTIFACT + CONTRACT` diff packet via `redact_payload_secrets`), or (3) `decline_pause` (save checkpoint).
+
+---
+
+## 32. Adaptive 4-Profile Effort Routing, Safety Cascade, `TAB` Effort & `asw_xhigh` Escape Hatch
+
+1. **4-Profile Adaptive Routing (`decision_router.py --mode route-effort`):**
+   - Standard `/asw` automatically routes prompts across 4 difficulty/effort profiles (`C0_NANO` `< 0.22`: `solo_fast`, `Hydrogen low`/`flash_lite`, `CoD low`, `deterministic_only`; `C1_LIGHT` `0.22..0.50`: `exec_plus_light_opponent`, `inline_compact`, `asw-reviewer-lite` on `Gemini 4 Neon (Low)`; `C2_STANDARD` `0.50..0.78`: `lean_quad_swarm`, `Neon high` + per-wave `TAB` `Effort:` `Hydrogen` + `invoke_opus_reviewer.py`; `C3_FRONTIER` `>= 0.78` or safety triggers: `full_quad_frontier`, `Carbon high` + `Hydrogen high|xhigh` + `Neon high` + `Claude Opus 5.5`).
+   - Disable globally via `"adaptive_effort_enabled": false` in `decision_config.json` or `ASW_ADAPTIVE_EFFORT_ENABLED=0` (legacy static all-High).
+2. **`asw-reviewer-lite` & 5-Trigger Upward Safety Cascade (`evaluate_cascade_escalation`):**
+   - `C0_NANO` and `C1_LIGHT` diffs are never silently trusted; `invoke_opus_reviewer.py --evaluate-cascade` escalates immediately to `C3_FRONTIER` (`Gemini 4 Neon (High) + Claude Opus 5.5`) on any of 5 independent triggers: (1) `test_failure_strikes >= 2`, (2) Floor Guard fail (`floor_guard_ok=False` or `violations > 0`), (3) `STING` mutation score `< 0.75`, (4) deceptive diff touching high-risk paths (`auth`/`crypto`/`jwt`/`rbac`/`security`/`payment`/`concurrency`/`migration`) while `C0_NANO`/`C1_LIGHT`, or (5) `ESCALATE_TO_HIGH` emitted by `asw-reviewer-lite`.
+3. **Per-Task `TAB` `Effort:` & Legacy `/asw_xhigh` (`#204`):**
+   - Plans declare per-task `TAB` `Effort:` (`low|medium|high|xhigh`) in `## Execution Tasks` (`extract_plan_task_efforts`).
+   - Invoke `/asw_xhigh` (`asw_xhigh`, `asw-xhigh`, `--xhigh`) to bypass adaptive scaling and lock `C3_FRONTIER` / `xhigh` (`FULL-HIGH/XHIGH LOCKED (asw_xhigh)`).
+

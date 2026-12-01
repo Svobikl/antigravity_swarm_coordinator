@@ -1235,6 +1235,289 @@ class TestOpusReviewer(unittest.TestCase):
                 [".antigravity/scripts/div_tool.py", "core_framework/scripts/div_tool.py"],
             )
 
+    def test_m6_cascade_escalation_all_five_triggers_and_clean_negative(self):
+        """M6: evaluate_cascade_escalation enforces all 5 independent upward triggers to C3_FRONTIER and stays False on clean diffs."""
+        scripts_dir = str(self.repo_root / ".antigravity" / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import invoke_opus_reviewer as reviewer
+
+        # Clean negative case: C1_LIGHT, 0 strikes, floor guard ok, STING 0.90, benign file, clean reviewer output
+        clean = reviewer.evaluate_cascade_escalation(
+            initial_profile="C1_LIGHT",
+            test_failure_strikes=0,
+            floor_guard_ok=True,
+            floor_guard_violations=0,
+            mutation_score=0.90,
+            touched_files=["docs/overview.md"],
+            reviewer_output="Verdict: ASW APPROVED",
+        )
+        self.assertFalse(clean["escalate"])
+        self.assertEqual(clean["triggered_by"], [])
+        self.assertEqual(clean["target_profile"], "C1_LIGHT")
+
+        # Boundary: mutation_score == 0.75 does NOT trigger
+        boundary_mut = reviewer.evaluate_cascade_escalation(
+            initial_profile="C1_LIGHT",
+            mutation_score=0.75,
+            touched_files=["src/helper.py"],
+        )
+        self.assertFalse(boundary_mut["escalate"])
+        self.assertEqual(boundary_mut["triggered_by"], [])
+
+        # Trigger 1: test_failure_strikes >= 2
+        t1 = reviewer.evaluate_cascade_escalation(
+            initial_profile="C1_LIGHT",
+            test_failure_strikes=2,
+            touched_files=["src/helper.py"],
+        )
+        self.assertTrue(t1["escalate"])
+        self.assertEqual(t1["target_profile"], "C3_FRONTIER")
+        self.assertEqual(t1["target_reviewer"], "Gemini 4 Neon (High) + Claude Opus 5.5")
+        self.assertIn("test_failure_strikes>=2", t1["triggered_by"])
+
+        # Trigger 2: floor_guard_ok=False or floor_guard_violations > 0
+        for kwargs in ({"floor_guard_ok": False}, {"floor_guard_violations": 1}):
+            t2 = reviewer.evaluate_cascade_escalation(
+                initial_profile="C1_LIGHT",
+                touched_files=["src/helper.py"],
+                **kwargs,
+            )
+            self.assertTrue(t2["escalate"])
+            self.assertEqual(t2["target_profile"], "C3_FRONTIER")
+            self.assertEqual(t2["target_reviewer"], "Gemini 4 Neon (High) + Claude Opus 5.5")
+            self.assertIn("floor_guard_violation", t2["triggered_by"])
+
+        # Trigger 3: mutation_score < 0.75
+        t3 = reviewer.evaluate_cascade_escalation(
+            initial_profile="C1_LIGHT",
+            mutation_score=0.74,
+            touched_files=["src/helper.py"],
+        )
+        self.assertTrue(t3["escalate"])
+        self.assertEqual(t3["target_profile"], "C3_FRONTIER")
+        self.assertEqual(t3["target_reviewer"], "Gemini 4 Neon (High) + Claude Opus 5.5")
+        self.assertIn("sting_mutation_score<0.75", t3["triggered_by"])
+
+        # Trigger 4: deceptive diff touching high-risk paths while C0_NANO or C1_LIGHT
+        high_risk_samples = [
+            ("C0_NANO", ["core/auth_jwt.py"]),
+            ("C1_LIGHT", ["services/crypto_vault.py"]),
+            ("C0_NANO", ["api/rbac_policy.py"]),
+            ("C1_LIGHT", ["billing/payment_gateway.py"]),
+            ("C1_LIGHT", ["engine/concurrency_lock.py"]),
+            ("C0_NANO", ["db/migrations/0003_migration.sql"]),
+            ("C1_LIGHT", ["middleware/security_headers.py"]),
+        ]
+        for prof, files in high_risk_samples:
+            t4 = reviewer.evaluate_cascade_escalation(
+                initial_profile=prof,
+                touched_files=files,
+                prompt="Fix typo",
+            )
+            self.assertTrue(t4["escalate"], f"Expected deceptive-diff cascade for {prof} + {files}")
+            self.assertEqual(t4["target_profile"], "C3_FRONTIER")
+            self.assertEqual(t4["target_reviewer"], "Gemini 4 Neon (High) + Claude Opus 5.5")
+            self.assertIn("deceptive_high_risk_diff", t4["triggered_by"])
+
+        # Trigger 5: ESCALATE_TO_HIGH in reviewer output
+        t5 = reviewer.evaluate_cascade_escalation(
+            initial_profile="C1_LIGHT",
+            touched_files=["src/helper.py"],
+            reviewer_output="Verdict: ASW REJECTED\nESCALATE_TO_HIGH: cross-module invariant risk",
+        )
+        self.assertTrue(t5["escalate"])
+        self.assertEqual(t5["target_profile"], "C3_FRONTIER")
+        self.assertEqual(t5["target_reviewer"], "Gemini 4 Neon (High) + Claude Opus 5.5")
+        self.assertIn("reviewer_escalate_to_high", t5["triggered_by"])
+
+    def test_m6_extract_plan_task_efforts_and_cli_evaluate_cascade(self):
+        """M6: extract_plan_task_efforts parses TAB Effort: per task and CLI --evaluate-cascade outputs JSON."""
+        scripts_dir = str(self.repo_root / ".antigravity" / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import invoke_opus_reviewer as reviewer
+
+        sample_plan = (
+            "# Sample Plan\n\n"
+            "## Execution Tasks\n"
+            "- [x] **Task 1 (Wave 1): Typo & Docs**\n"
+            "  - **Tier/Lane**: Hydrogen | **Effort:** low\n"
+            "- [ ] **Task 2 (Wave 2): API Endpoint**\n"
+            "  - **Tier/Lane**: Hydrogen | **Effort:** medium\n"
+            "- [ ] **Task 3 (Wave 3): Auth JWT Guard**\n"
+            "  - **Tier/Lane**: Hydrogen | **Effort:** high\n"
+            "- [ ] **Task 4 (Wave 4): Distributed Race Fix**\n"
+            "  - **Tier/Lane**: Carbon/Hydrogen | **Effort:** xhigh\n"
+            "- [ ] **Task 5 (Wave 5): Legacy Default**\n"
+            "  - **Tier/Lane**: Hydrogen\n\n"
+            "## Verification & Stop Criteria\n"
+            "- Effort: low\n"
+        )
+        efforts = reviewer.extract_plan_task_efforts(sample_plan)
+        self.assertEqual(len(efforts), 5)
+        self.assertEqual([e["effort"] for e in efforts], ["low", "medium", "high", "xhigh", "medium"])
+        self.assertEqual(efforts[0]["task_id"], "Task 1")
+        self.assertTrue(efforts[0]["checked"])
+        self.assertFalse(efforts[2]["checked"])
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            p = Path(tmp_dir) / "tab_plan.md"
+            p.write_text(sample_plan, encoding="utf-8")
+            path_efforts = reviewer.extract_plan_task_efforts(p)
+            self.assertEqual(path_efforts, efforts)
+
+        # Negative case: empty / no Execution Tasks section
+        self.assertEqual(reviewer.extract_plan_task_efforts("# Empty\nNo tasks here.\n"), [])
+
+        # Real-surface CLI proof: deceptive diff triggers cascade
+        proc_trig = subprocess.run(
+            [
+                sys.executable,
+                str(self.script_path),
+                "--evaluate-cascade",
+                "--text",
+                "Fix typo",
+                "--files",
+                "core/auth_jwt.py",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=str(self.repo_root),
+            timeout=15,
+        )
+        self.assertEqual(proc_trig.returncode, 0, proc_trig.stderr)
+        data_trig = json.loads(proc_trig.stdout)
+        self.assertTrue(data_trig["escalate"])
+        self.assertEqual(data_trig["target_profile"], "C3_FRONTIER")
+        self.assertEqual(data_trig["target_reviewer"], "Gemini 4 Neon (High) + Claude Opus 5.5")
+        self.assertIn("deceptive_high_risk_diff", data_trig["triggered_by"])
+
+        # Negative CLI proof: benign README typo does not trigger cascade
+        proc_clean = subprocess.run(
+            [
+                sys.executable,
+                str(self.script_path),
+                "--evaluate-cascade",
+                "--text",
+                "Fix typo",
+                "--files",
+                "README.md",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=str(self.repo_root),
+            timeout=15,
+        )
+        self.assertEqual(proc_clean.returncode, 0, proc_clean.stderr)
+        data_clean = json.loads(proc_clean.stdout)
+        self.assertFalse(data_clean["escalate"])
+        self.assertEqual(data_clean["triggered_by"], [])
+
+        # audit_diff integration: surfaces Safety Cascade + TAB Task Efforts telemetry
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            p_file = tmp_path / "plan.md"
+            p_file.write_text(
+                "# Plan\n\n## Execution Tasks\n"
+                "- [x] **Task 1: Auth Fix**\n  - Files: `core/auth_jwt.py`\n  - **Effort:** high\n",
+                encoding="utf-8",
+            )
+            ev_dir = tmp_path / "ev"
+            ev_dir.mkdir()
+            (ev_dir / "qa.txt").write_text("RED phase failed\nGREEN phase passed\nNegative test passed\n", encoding="utf-8")
+            diff_txt = (
+                "diff --git a/core/auth_jwt.py b/core/auth_jwt.py\n"
+                "--- a/core/auth_jwt.py\n"
+                "+++ b/core/auth_jwt.py\n"
+                "@@ -1,2 +1,3 @@\n"
+                " def verify_jwt(tok: str) -> bool:\n"
+                "+    return bool(tok)\n"
+                "diff --git a/tests/test_auth_jwt.py b/tests/test_auth_jwt.py\n"
+                "--- /dev/null\n"
+                "+++ b/tests/test_auth_jwt.py\n"
+                "@@ -0,0 +1,4 @@\n"
+                "+def test_verify_jwt_negative_empty():\n"
+                "+    assert verify_jwt('') == False\n"
+                "+    assert verify_jwt('abc') == True\n"
+            )
+            verdict, _findings, report = reviewer.audit_diff(
+                plan_path=p_file,
+                diff_path=None,
+                evidence_dir=ev_dir,
+                diff_content_override=diff_txt,
+                workdir=tmp_path,
+                initial_profile="C1_LIGHT",
+            )
+            self.assertEqual(verdict, "ASW APPROVED", report)
+            self.assertIn("**Safety Cascade**: `ESCALATED -> C3_FRONTIER (deceptive_high_risk_diff)`", report)
+            self.assertIn("**TAB Task Efforts**: `Task 1:high`", report)
+
+    def test_p4_cli_floor_guard_with_diff_review_and_initial_profile(self):
+        """P4: CLI --floor-guard + --mode diff-review runs full diff-review and forwards --initial-profile."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            plan_file = tmp_path / "plan.md"
+            plan_file.write_text(
+                "---\ntitle: P4 CLI Wiring\nstatus: in-progress\n---\n"
+                "## Objective\nCheck auth.\n"
+                "## Execution Tasks\n- [x] **Task 1**: Fix auth\n  - Files: `core/auth_jwt.py`\n  - **Effort:** low\n",
+                encoding="utf-8",
+            )
+            ev_dir = tmp_path / "ev"
+            ev_dir.mkdir()
+            (ev_dir / "qa.txt").write_text("RED phase failed\nGREEN phase passed\nNegative test passed\n", encoding="utf-8")
+            diff_file = tmp_path / "changes.diff"
+            diff_file.write_text(
+                "diff --git a/core/auth_jwt.py b/core/auth_jwt.py\n"
+                "--- a/core/auth_jwt.py\n"
+                "+++ b/core/auth_jwt.py\n"
+                "@@ -1,2 +1,3 @@\n"
+                " def verify_jwt(tok: str) -> bool:\n"
+                "+    return bool(tok)\n"
+                "diff --git a/tests/test_auth_jwt.py b/tests/test_auth_jwt.py\n"
+                "--- /dev/null\n"
+                "+++ b/tests/test_auth_jwt.py\n"
+                "@@ -0,0 +1,4 @@\n"
+                "+def test_verify_jwt_negative_empty():\n"
+                "+    assert verify_jwt('') == False\n"
+                "+    assert verify_jwt('abc') == True\n",
+                encoding="utf-8",
+            )
+            out_file = tmp_path / "review.md"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(self.script_path),
+                    "--floor-guard",
+                    "--mode",
+                    "diff-review",
+                    "--initial-profile",
+                    "C1_LIGHT",
+                    "--plan",
+                    str(plan_file),
+                    "--diff",
+                    str(diff_file),
+                    "--evidence",
+                    str(ev_dir),
+                    "--workdir",
+                    str(tmp_path),
+                    "--output",
+                    str(out_file),
+                ],
+                capture_output=True,
+                text=True,
+                cwd=str(self.repo_root),
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("Diff review written to", proc.stdout)
+            report = out_file.read_text(encoding="utf-8")
+            self.assertIn("Verdict: ASW APPROVED", report)
+            self.assertIn("**Safety Cascade**: `ESCALATED -> C3_FRONTIER (deceptive_high_risk_diff)`", report)
+
 
 if __name__ == "__main__":
     unittest.main()

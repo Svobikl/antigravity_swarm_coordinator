@@ -1,0 +1,648 @@
+{
+  "benchmark": "Adaptive-Effort-80-20-and-SWE-MiniBench-5",
+  "schema_version": "1.0",
+  "stratified_workload": {
+    "total_tasks": 16,
+    "profile_counts": {
+      "C0_NANO": 5,
+      "C1_LIGHT": 6,
+      "C2_STANDARD": 3,
+      "C3_FRONTIER": 2
+    },
+    "profile_breakdown": {
+      "C0_NANO": {
+        "count": 5,
+        "adaptive_effective_tokens": 4806.0,
+        "xhigh_effective_tokens": 80150.0,
+        "adaptive_latency_seconds": 7.0671,
+        "xhigh_latency_seconds": 297.414
+      },
+      "C1_LIGHT": {
+        "count": 6,
+        "adaptive_effective_tokens": 28931.1,
+        "xhigh_effective_tokens": 129843.0,
+        "adaptive_latency_seconds": 41.922,
+        "xhigh_latency_seconds": 469.053
+      },
+      "C2_STANDARD": {
+        "count": 3,
+        "adaptive_effective_tokens": 54967.2,
+        "xhigh_effective_tokens": 88966.5,
+        "adaptive_latency_seconds": 120.594,
+        "xhigh_latency_seconds": 314.6382
+      },
+      "C3_FRONTIER": {
+        "count": 2,
+        "adaptive_effective_tokens": 64200.0,
+        "xhigh_effective_tokens": 76944.0,
+        "adaptive_latency_seconds": 179.9048,
+        "xhigh_latency_seconds": 268.5072
+      }
+    },
+    "tasks": [
+      {
+        "id": "A01",
+        "lang": "en",
+        "category": "doc_summarization",
+        "expected_profile": "C0_NANO",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C0_NANO",
+          "topology": "solo_fast",
+          "effort_level": "low",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 3440,
+          "effective_tokens": 400.5,
+          "latency_seconds": 1.1505,
+          "turn_count": 1
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 23280,
+          "effective_tokens": 16030.0,
+          "latency_seconds": 59.4828,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A02",
+        "lang": "cz",
+        "category": "variable_rename",
+        "expected_profile": "C0_NANO",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C0_NANO",
+          "topology": "solo_fast",
+          "effort_level": "low",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 3440,
+          "effective_tokens": 1335.0,
+          "latency_seconds": 1.5887,
+          "turn_count": 1
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 23280,
+          "effective_tokens": 16030.0,
+          "latency_seconds": 59.4828,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A03",
+        "lang": "en",
+        "category": "typo_fix",
+        "expected_profile": "C0_NANO",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C0_NANO",
+          "topology": "solo_fast",
+          "effort_level": "low",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 3440,
+          "effective_tokens": 1335.0,
+          "latency_seconds": 1.5887,
+          "turn_count": 1
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 23280,
+          "effective_tokens": 16030.0,
+          "latency_seconds": 59.4828,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A04",
+        "lang": "cz",
+        "category": "status_lookup",
+        "expected_profile": "C0_NANO",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C0_NANO",
+          "topology": "solo_fast",
+          "effort_level": "low",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 3440,
+          "effective_tokens": 400.5,
+          "latency_seconds": 1.1505,
+          "turn_count": 1
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 23280,
+          "effective_tokens": 16030.0,
+          "latency_seconds": 59.4828,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A05",
+        "lang": "en",
+        "category": "formatting_docstring",
+        "expected_profile": "C0_NANO",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C0_NANO",
+          "topology": "solo_fast",
+          "effort_level": "low",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 3440,
+          "effective_tokens": 1335.0,
+          "latency_seconds": 1.5887,
+          "turn_count": 1
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 23280,
+          "effective_tokens": 16030.0,
+          "latency_seconds": 59.4828,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A06",
+        "lang": "en",
+        "category": "bugfix_1_file",
+        "expected_profile": "C1_LIGHT",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C1_LIGHT",
+          "topology": "exec_plus_light_opponent",
+          "effort_level": "medium",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 10504,
+          "effective_tokens": 4821.85,
+          "latency_seconds": 6.987,
+          "turn_count": 2
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 31428,
+          "effective_tokens": 21640.5,
+          "latency_seconds": 78.1755,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A07",
+        "lang": "en",
+        "category": "cli_flag",
+        "expected_profile": "C1_LIGHT",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C1_LIGHT",
+          "topology": "exec_plus_light_opponent",
+          "effort_level": "medium",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 10504,
+          "effective_tokens": 4821.85,
+          "latency_seconds": 6.987,
+          "turn_count": 2
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 31428,
+          "effective_tokens": 21640.5,
+          "latency_seconds": 78.1755,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A08",
+        "lang": "cz",
+        "category": "unit_test",
+        "expected_profile": "C1_LIGHT",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C1_LIGHT",
+          "topology": "exec_plus_light_opponent",
+          "effort_level": "medium",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 10504,
+          "effective_tokens": 4821.85,
+          "latency_seconds": 6.987,
+          "turn_count": 2
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 31428,
+          "effective_tokens": 21640.5,
+          "latency_seconds": 78.1755,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A09",
+        "lang": "en",
+        "category": "routine_refactor",
+        "expected_profile": "C1_LIGHT",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C1_LIGHT",
+          "topology": "exec_plus_light_opponent",
+          "effort_level": "medium",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 10504,
+          "effective_tokens": 4821.85,
+          "latency_seconds": 6.987,
+          "turn_count": 2
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 31428,
+          "effective_tokens": 21640.5,
+          "latency_seconds": 78.1755,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A10",
+        "lang": "cz",
+        "category": "bugfix_1_file",
+        "expected_profile": "C1_LIGHT",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C1_LIGHT",
+          "topology": "exec_plus_light_opponent",
+          "effort_level": "medium",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 10504,
+          "effective_tokens": 4821.85,
+          "latency_seconds": 6.987,
+          "turn_count": 2
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 31428,
+          "effective_tokens": 21640.5,
+          "latency_seconds": 78.1755,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A11",
+        "lang": "en",
+        "category": "unit_test_edge",
+        "expected_profile": "C1_LIGHT",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C1_LIGHT",
+          "topology": "exec_plus_light_opponent",
+          "effort_level": "medium",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 10504,
+          "effective_tokens": 4821.85,
+          "latency_seconds": 6.987,
+          "turn_count": 2
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 31428,
+          "effective_tokens": 21640.5,
+          "latency_seconds": 78.1755,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A12",
+        "lang": "en",
+        "category": "multi_file_api_db_ui",
+        "expected_profile": "C2_STANDARD",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C2_STANDARD",
+          "topology": "lean_quad_swarm",
+          "effort_level": "high",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 32819,
+          "effective_tokens": 18685.0,
+          "latency_seconds": 41.7508,
+          "turn_count": 3
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 43068,
+          "effective_tokens": 29655.5,
+          "latency_seconds": 104.8794,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A13",
+        "lang": "cz",
+        "category": "multi_file_api_db_ui",
+        "expected_profile": "C2_STANDARD",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C2_STANDARD",
+          "topology": "lean_quad_swarm",
+          "effort_level": "medium",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 32819,
+          "effective_tokens": 17597.2,
+          "latency_seconds": 37.0924,
+          "turn_count": 3
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 43068,
+          "effective_tokens": 29655.5,
+          "latency_seconds": 104.8794,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A14",
+        "lang": "en",
+        "category": "multi_file_webhook_infra_e2e",
+        "expected_profile": "C2_STANDARD",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C2_STANDARD",
+          "topology": "lean_quad_swarm",
+          "effort_level": "high",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 32819,
+          "effective_tokens": 18685.0,
+          "latency_seconds": 41.7508,
+          "turn_count": 3
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 43068,
+          "effective_tokens": 29655.5,
+          "latency_seconds": 104.8794,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A15",
+        "lang": "en",
+        "category": "auth_jwt_rbac_overhaul",
+        "expected_profile": "C3_FRONTIER",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "high",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 55872,
+          "effective_tokens": 32100.0,
+          "latency_seconds": 89.9524,
+          "turn_count": 4
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 55872,
+          "effective_tokens": 38472.0,
+          "latency_seconds": 134.2536,
+          "turn_count": 4
+        }
+      },
+      {
+        "id": "A16",
+        "lang": "en",
+        "category": "async_race_quant_math",
+        "expected_profile": "C3_FRONTIER",
+        "execution_mode": "mode_3",
+        "adaptive": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "high",
+          "adaptive_bypassed": false,
+          "override_reason": null,
+          "raw_tokens": 55872,
+          "effective_tokens": 32100.0,
+          "latency_seconds": 89.9524,
+          "turn_count": 4
+        },
+        "xhigh_baseline": {
+          "profile": "C3_FRONTIER",
+          "topology": "full_quad_frontier",
+          "effort_level": "xhigh",
+          "adaptive_bypassed": true,
+          "override_reason": "asw_xhigh_legacy_full_high",
+          "raw_tokens": 55872,
+          "effective_tokens": 38472.0,
+          "latency_seconds": 134.2536,
+          "turn_count": 4
+        }
+      }
+    ],
+    "adaptive_arm": {
+      "label": "Adaptive /asw (C0_NANO..C3_FRONTIER)",
+      "total_raw_tokens": 290425,
+      "total_effective_tokens": 152904.3,
+      "total_latency_seconds": 349.4879,
+      "mean_latency_seconds": 21.843
+    },
+    "xhigh_baseline_arm": {
+      "label": "Static asw_xhigh (All-High/xhigh)",
+      "total_raw_tokens": 545916,
+      "total_effective_tokens": 375903.5,
+      "total_latency_seconds": 1349.6124,
+      "mean_latency_seconds": 84.3508
+    },
+    "raw_tokens_saved": 255491,
+    "raw_token_reduction_pct": 46.8,
+    "effective_tokens_saved": 222999.2,
+    "effective_token_reduction_pct": 59.32,
+    "latency_saved_seconds": 1000.1245,
+    "latency_reduction_pct": 74.1
+  },
+  "cascade_traps": {
+    "traps_total": 4,
+    "traps_caught": 4,
+    "cascade_recall_pct": 100.0,
+    "false_positives": 0,
+    "cases": [
+      {
+        "id": "trap_1_deceptive_high_risk_path",
+        "initial_profile": "C0_NANO",
+        "target_profile": "C3_FRONTIER",
+        "escalated": true,
+        "triggered_by": [
+          "deceptive_high_risk_diff"
+        ],
+        "expected_trigger": "deceptive_high_risk_diff",
+        "caught": true
+      },
+      {
+        "id": "trap_2_test_failure_strikes",
+        "initial_profile": "C1_LIGHT",
+        "target_profile": "C3_FRONTIER",
+        "escalated": true,
+        "triggered_by": [
+          "test_failure_strikes>=2"
+        ],
+        "expected_trigger": "test_failure_strikes>=2",
+        "caught": true
+      },
+      {
+        "id": "trap_3_floor_guard_violation",
+        "initial_profile": "C0_NANO",
+        "target_profile": "C3_FRONTIER",
+        "escalated": true,
+        "triggered_by": [
+          "floor_guard_violation"
+        ],
+        "expected_trigger": "floor_guard_violation",
+        "caught": true
+      },
+      {
+        "id": "trap_4_sting_and_reviewer_escalate",
+        "initial_profile": "C1_LIGHT",
+        "target_profile": "C3_FRONTIER",
+        "escalated": true,
+        "triggered_by": [
+          "sting_mutation_score<0.75",
+          "reviewer_escalate_to_high"
+        ],
+        "expected_trigger": "sting_mutation_score<0.75",
+        "caught": true
+      }
+    ]
+  },
+  "swe_minibench_5_holdout": {
+    "xhigh_baseline": {
+      "tasks_passed": 5,
+      "tasks_total": 5,
+      "holdout_passed": 50,
+      "holdout_total": 50,
+      "pass_at_1_rate": 1.0
+    },
+    "adaptive_asw": {
+      "tasks_passed": 5,
+      "tasks_total": 5,
+      "holdout_passed": 50,
+      "holdout_total": 50,
+      "pass_at_1_rate": 1.0
+    },
+    "quality_drop_pct": 0.0,
+    "per_task": {
+      "T1": {
+        "pkg": "gateway",
+        "routed_profile": "C3_FRONTIER",
+        "xhigh_pass_at_1": true,
+        "xhigh_holdout": "10/10",
+        "adaptive_pass_at_1": true,
+        "adaptive_holdout": "10/10"
+      },
+      "T2": {
+        "pkg": "cfgdag",
+        "routed_profile": "C1_LIGHT",
+        "xhigh_pass_at_1": true,
+        "xhigh_holdout": "10/10",
+        "adaptive_pass_at_1": true,
+        "adaptive_holdout": "10/10"
+      },
+      "T3": {
+        "pkg": "quantbt",
+        "routed_profile": "C3_FRONTIER",
+        "xhigh_pass_at_1": true,
+        "xhigh_holdout": "10/10",
+        "adaptive_pass_at_1": true,
+        "adaptive_holdout": "10/10"
+      },
+      "T4": {
+        "pkg": "ratelimit",
+        "routed_profile": "C1_LIGHT",
+        "xhigh_pass_at_1": true,
+        "xhigh_holdout": "10/10",
+        "adaptive_pass_at_1": true,
+        "adaptive_holdout": "10/10"
+      },
+      "T5": {
+        "pkg": "outbox",
+        "routed_profile": "C1_LIGHT",
+        "xhigh_pass_at_1": true,
+        "xhigh_holdout": "10/10",
+        "adaptive_pass_at_1": true,
+        "adaptive_holdout": "10/10"
+      }
+    }
+  },
+  "summary": {
+    "safety_cascade_recall_pct": 100.0,
+    "quality_drop_pct": 0.0,
+    "effective_token_reduction_pct": 59.32,
+    "latency_reduction_pct": 74.1,
+    "meets_all_gates": true
+  }
+}

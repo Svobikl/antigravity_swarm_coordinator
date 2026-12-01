@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Curate and synchronize the Antigravity Multi-Domain Golden Skill Catalog (203 skills).
+"""Curate and synchronize the Antigravity Multi-Domain Golden Skill Catalog (204 skills).
 
 Eliminates duplicate, overlapping, placeholder, and foreign-language bloat across:
   - ~/.gemini/config/skills
@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 GOLDEN_CATALOG: dict[str, str] = {
-    # === 1. Swarm Coordinator, ASW & Obsidian Memory Core (46 skills) ===
+    # === 1. Swarm Coordinator, ASW & Obsidian Memory Core (48 skills) ===
     "swarm-coordinator": "Global orchestration lead enforcing Mode 0-5 routing, Quad-Model gates, and verification.",
     "skill-router": "Selects a bounded active skill set (max 8 skills) from the catalog per leaf task.",
     "program-state-controller": "Manages Mode 5 control-plane files, task graphs, requirement ledgers, and state transitions.",
@@ -44,6 +44,7 @@ GOLDEN_CATALOG: dict[str, str] = {
     "research-validity-auditor": "Audits experimental methodology, baseline fairness, and statistical validity in research.",
     "semantic-completion-auditor": "Verifies semantic goal achievement without post-hoc threshold relaxation or scope drift.",
     "asw": "Antigravity Swarm execution loop for evidence-driven TDD, subagents, and real-surface QA.",
+    "asw_xhigh": "Legacy full-High/xhigh escape hatch locking C3_FRONTIER, Carbon High, and Opus 5.5 on any task.",
     "asw-cleanup": "Removes AI clutter and temporary QA artifacts without altering runtime behavior.",
     "asw-comment-check": "Enforces high-signal comment and docstring hygiene across modified files.",
     "asw-debug": "Hypothesis-driven debugging workflow for crashes, hangs, wrong output, and runtime drift.",
@@ -274,8 +275,8 @@ def normalize_skill_frontmatter(skill_md: Path, skill_name: str, concise_desc: s
 
 
 def curate_catalog(*, dry_run: bool = False) -> dict[str, object]:
-    if len(GOLDEN_CATALOG) != 203:
-        raise ValueError(f"GOLDEN_CATALOG must have exactly 203 skills, got {len(GOLDEN_CATALOG)}")
+    if len(GOLDEN_CATALOG) != 204:
+        raise ValueError(f"GOLDEN_CATALOG must have exactly 204 skills, got {len(GOLDEN_CATALOG)}")
 
     home = Path.home()
     cfg_dir = home / ".gemini" / "config" / "skills"
@@ -330,7 +331,7 @@ def curate_catalog(*, dry_run: bool = False) -> dict[str, object]:
                 if local_md.exists():
                     normalize_skill_frontmatter(local_md, name, desc)
 
-        # Step 4: Synchronize all 203 normalized skills from cfg_dir into ide_dir and ag_dir
+        # Step 4: Synchronize all 204 normalized skills from cfg_dir into ide_dir and ag_dir
         for mirror_root in (ide_dir, ag_dir):
             mirror_root.mkdir(parents=True, exist_ok=True)
             for name in sorted(GOLDEN_CATALOG):
@@ -415,7 +416,7 @@ def verify_catalog() -> dict[str, object]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Curate and verify the Antigravity 203-skill Golden Catalog.")
+    parser = argparse.ArgumentParser(description="Curate and verify the Antigravity 204-skill Golden Catalog.")
     parser.add_argument("--dry-run", action="store_true", help="Report actions without modifying files.")
     parser.add_argument("--verify", action="store_true", help="Verify the curated catalog state.")
     args = parser.parse_args()
