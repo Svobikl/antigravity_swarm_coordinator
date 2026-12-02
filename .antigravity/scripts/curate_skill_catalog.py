@@ -44,7 +44,7 @@ GOLDEN_CATALOG: dict[str, str] = {
     "research-validity-auditor": "Audits experimental methodology, baseline fairness, and statistical validity in research.",
     "semantic-completion-auditor": "Verifies semantic goal achievement without post-hoc threshold relaxation or scope drift.",
     "asw": "Antigravity Swarm execution loop for evidence-driven TDD, subagents, and real-surface QA.",
-    "asw_xhigh": "Legacy full-High/xhigh escape hatch locking C3_FRONTIER, Carbon High, and Opus 5.5 on any task.",
+    "asw-xhigh": "Legacy full-High/xhigh escape hatch locking C3_FRONTIER, Carbon High, and Opus 5.5 on any task.",
     "asw-cleanup": "Removes AI clutter and temporary QA artifacts without altering runtime behavior.",
     "asw-comment-check": "Enforces high-signal comment and docstring hygiene across modified files.",
     "asw-debug": "Hypothesis-driven debugging workflow for crashes, hangs, wrong output, and runtime drift.",

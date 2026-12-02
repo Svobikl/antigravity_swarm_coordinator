@@ -2133,20 +2133,21 @@ class TestDecisionRouter(unittest.TestCase):
 
         # CLI --mode route-effort --compact --text "..."
         script_path = AG_SCRIPTS / "decision_router.py"
-        p_xhigh = subprocess.run(
-            [sys.executable, str(script_path), "--mode", "route-effort", "--compact", "--text", "asw_xhigh fix typo in README"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        )
-        self.assertNotIn("\n", p_xhigh.stdout.strip())
-        d_xhigh = json.loads(p_xhigh.stdout.strip())
-        self.assertEqual(d_xhigh["profile"], "C3_FRONTIER")
-        self.assertEqual(d_xhigh["topology"], "full_quad_frontier")
-        self.assertEqual(d_xhigh["effort_level"], "xhigh")
-        self.assertTrue(d_xhigh["adaptive_bypassed"])
-        self.assertEqual(d_xhigh["override_reason"], "asw_xhigh_legacy_full_high")
+        for cli_xhigh_prompt in ("asw_xhigh fix typo in README", "/asw-xhigh fix typo in README"):
+            p_xhigh = subprocess.run(
+                [sys.executable, str(script_path), "--mode", "route-effort", "--compact", "--text", cli_xhigh_prompt],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+            self.assertNotIn("\n", p_xhigh.stdout.strip())
+            d_xhigh = json.loads(p_xhigh.stdout.strip())
+            self.assertEqual(d_xhigh["profile"], "C3_FRONTIER")
+            self.assertEqual(d_xhigh["topology"], "full_quad_frontier")
+            self.assertEqual(d_xhigh["effort_level"], "xhigh")
+            self.assertTrue(d_xhigh["adaptive_bypassed"])
+            self.assertEqual(d_xhigh["override_reason"], "asw_xhigh_legacy_full_high")
 
         p_nano = subprocess.run(
             [sys.executable, str(script_path), "--mode", "route-effort", "--compact", "--text", "Fix typo in README"],

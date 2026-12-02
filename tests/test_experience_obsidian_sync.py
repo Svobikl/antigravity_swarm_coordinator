@@ -394,17 +394,31 @@ class TestSkillsAndRouting(unittest.TestCase):
             text = (agent_dirs[0] / fname).read_text(encoding="utf-8")
             self.assertIsNone(self._LEGACY_PATTERN.search(text), f"{fname} still references legacy tier name")
 
-        for receipt_agent in ("asw-explorer.md", "asw-implementer.md", "asw-reviewer.md", "asw-reviewer-lite.md"):
+        for receipt_agent in ("asw-explorer.md", "asw-implementer.md", "asw-reviewer.md", "asw-reviewer-lite.md", "asw-librarian.md"):
             content = (agent_dirs[0] / receipt_agent).read_text(encoding="utf-8")
             self.assertIn("<= 250 tokens", content, f"{receipt_agent} missing <= 250 tokens receipt contract")
         self.assertIn("chub ", (agent_dirs[0] / "asw-implementer.md").read_text(encoding="utf-8"))
 
-        for readonly_agent in ("asw-plan-audit.md", "asw-opposition-reviewer.md", "asw-reviewer-lite.md"):
+        for readonly_agent in ("asw-plan-audit.md", "asw-opposition-reviewer.md", "asw-reviewer-lite.md", "asw-librarian.md"):
             content = (agent_dirs[0] / readonly_agent).read_text(encoding="utf-8")
             tools_lines = [l for l in content.splitlines()[:10] if l.startswith("tools:")]
             self.assertEqual(len(tools_lines), 1, f"{readonly_agent} missing tools: frontmatter")
             self.assertNotIn("write_file", tools_lines[0], f"{readonly_agent} must NOT grant write_file")
             self.assertNotIn("edit_file", tools_lines[0], f"{readonly_agent} must NOT grant edit_file")
+
+        # M4: asw-librarian runs on Gemini 4 Hydrogen Low (flash, low thinking, read-only, <= 250 tokens)
+        lib_md = (agent_dirs[0] / "asw-librarian.md").read_text(encoding="utf-8")
+        self.assertIn("subagent: true", lib_md)
+        self.assertIn("mainAgent: false", lib_md)
+        self.assertIn('Model="flash"', lib_md)
+        self.assertIn("<= 250 tokens", lib_md)
+        self.assertNotIn("Carbon", lib_md)
+
+        lib_toml_raw = (agent_dirs[0] / "asw-librarian.toml").read_text(encoding="utf-8")
+        lib_toml = tomllib.loads(lib_toml_raw)
+        self.assertEqual(lib_toml.get("model"), "gemini-4-hydrogen-low")
+        self.assertEqual(lib_toml.get("thinking_level"), "low")
+        self.assertEqual(lib_toml.get("sandbox_mode"), "read-only")
 
         lite_md = (agent_dirs[0] / "asw-reviewer-lite.md").read_text(encoding="utf-8")
         self.assertIn("subagent: true", lite_md)

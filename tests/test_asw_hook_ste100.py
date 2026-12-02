@@ -351,6 +351,230 @@ class TestAswHookSte100(unittest.TestCase):
         self.assertIn("ASW LOOP MODE ENABLED!", off_msg)
         self.assertNotIn("ADAPTIVE EFFORT ROUTING", off_msg)
 
+    def test_m1_m2_freshness_aware_decision_router_resolution(self):
+        """M1/M2/D1/D4: asw-hook.mjs picks freshest capable decision_router.py (stale or large legacy repo copy yields; fresh capable stub wins) with isolated quota paths."""
+        import tempfile
+        import time
+
+        core_router = REPO_ROOT / "core_framework" / "scripts" / "decision_router.py"
+        core_mtime = core_router.stat().st_mtime
+
+        def _iso_env(base_dir: Path) -> dict[str, str]:
+            env = dict(os.environ)
+            env.pop("ASW_DECISION_MODEL_ENABLED", None)
+            env["ASW_QUOTA_SNAPSHOT_PATH"] = str(base_dir / "missing-quota-snapshot.json")
+            env["ASW_QUOTA_ALERT_STATE_PATH"] = str(base_dir / "quota-alert-state.json")
+            return env
+
+        # M1: Temp repo with older .antigravity/scripts/decision_router.py lacking effort_routing
+        with tempfile.TemporaryDirectory() as tmp_old:
+            temp_repo = Path(tmp_old)
+            stale_dir = temp_repo / ".antigravity" / "scripts"
+            stale_dir.mkdir(parents=True)
+            stale_router = stale_dir / "decision_router.py"
+            stale_router.write_text(
+                "import json, sys\n"
+                "print(json.dumps({'enabled': True, 'status': 'enabled', 'execution_mode': 'mode_3', "
+                "'recommended_tier': 'carbon_plan_research', 'requires_subagent_plan_wave': True, "
+                "'selected_skills': [], 'auto_subskills': []}))\n",
+                encoding="utf-8",
+            )
+            older_ts = core_mtime - 60.0
+            os.utime(stale_router, (older_ts, older_ts))
+
+            proc = subprocess.run(
+                ["node", str(HOOK_SCRIPT)],
+                cwd=str(temp_repo),
+                env=_iso_env(temp_repo),
+                input=json.dumps({
+                    "invocationNum": 1,
+                    "cwd": str(temp_repo),
+                    "lastUserInput": "/asw-plan find info on QLoRA and write simple overview",
+                }),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            msg = json.loads(proc.stdout)["injectSteps"][0]["userMessage"]
+            self.assertIn("ADAPTIVE EFFORT ROUTING", msg)
+            self.assertIn("Profile: C1_LIGHT", msg)
+
+        # D1: Freshly cloned legacy full decision_router.py (size >= 8192, lacking compute_effort_and_topology, newer mtime) yields to capable router
+        with tempfile.TemporaryDirectory() as tmp_clone:
+            temp_repo = Path(tmp_clone)
+            clone_dir = temp_repo / ".antigravity" / "scripts"
+            clone_dir.mkdir(parents=True)
+            legacy_router = clone_dir / "decision_router.py"
+            legacy_padding = "# legacy padding\n" * 600
+            legacy_router.write_text(
+                f"{legacy_padding}import json\n"
+                "print(json.dumps({'enabled': True, 'status': 'enabled', 'execution_mode': 'mode_3', "
+                "'recommended_tier': 'carbon_plan_research', 'requires_subagent_plan_wave': True, "
+                "'selected_skills': [], 'auto_subskills': []}))\n",
+                encoding="utf-8",
+            )
+            self.assertGreaterEqual(legacy_router.stat().st_size, 8192)
+            future_ts = max(time.time(), core_mtime) + 60.0
+            os.utime(legacy_router, (future_ts, future_ts))
+
+            proc = subprocess.run(
+                ["node", str(HOOK_SCRIPT)],
+                cwd=str(temp_repo),
+                env=_iso_env(temp_repo),
+                input=json.dumps({
+                    "invocationNum": 1,
+                    "cwd": str(temp_repo),
+                    "lastUserInput": "/asw-plan find info on QLoRA and write simple overview",
+                }),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            msg = json.loads(proc.stdout)["injectSteps"][0]["userMessage"]
+            self.assertIn("ADAPTIVE EFFORT ROUTING", msg)
+            self.assertIn("Profile: C1_LIGHT", msg)
+
+        # M2: Temp repo with fresher stub .antigravity/scripts/decision_router.py (mtime +60s in future)
+        with tempfile.TemporaryDirectory() as tmp_new:
+            temp_repo = Path(tmp_new)
+            fresh_dir = temp_repo / ".antigravity" / "scripts"
+            fresh_dir.mkdir(parents=True)
+            fresh_router = fresh_dir / "decision_router.py"
+            fresh_router.write_text(
+                "import json\n"
+                "print(json.dumps({'enabled': True, 'status': 'enabled', 'execution_mode': 'mode_3', "
+                "'is_consultation': False, 'requires_gui_verification': False, "
+                "'selected_skills': [], 'auto_subskills': [], "
+                "'effort_routing': {'enabled': True, 'adaptive_enabled': True, 'profile': 'C1_LIGHT', "
+                "'topology': 'fresh_repo_stub_marker', 'executor_tier': 'Fresh Stub Tier', "
+                "'effort_level': 'low', 'cli_effort_hint': '--effort low', "
+                "'planner_tier': 'inline_compact', 'reviewer_tier': 'Gemini 4 Neon (Low)', "
+                "'cod_budget_directive': 'Custom fresh stub marker.'}}))\n",
+                encoding="utf-8",
+            )
+            future_ts = max(time.time(), core_mtime) + 60.0
+            os.utime(fresh_router, (future_ts, future_ts))
+
+            proc = subprocess.run(
+                ["node", str(HOOK_SCRIPT)],
+                cwd=str(temp_repo),
+                env=_iso_env(temp_repo),
+                input=json.dumps({
+                    "invocationNum": 1,
+                    "cwd": str(temp_repo),
+                    "lastUserInput": "/asw-plan find info on QLoRA and write simple overview",
+                }),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            msg = json.loads(proc.stdout)["injectSteps"][0]["userMessage"]
+            self.assertIn("fresh_repo_stub_marker", msg)
+            self.assertIn("Fresh Stub Tier", msg)
+
+    def test_d5_stop_check_freshest_token_economizer_resolution(self):
+        """D3/D5: asw-stop-check.mjs foldTranscriptOnStop skips stale repo token_economizer.py and prefers fresher core/repo candidates."""
+        import tempfile
+        import time
+
+        stop_script = REPO_ROOT / "plugins" / "antigravity-swarm" / "scripts" / "asw-stop-check.mjs"
+        real_te = REPO_ROOT / ".antigravity" / "scripts" / "token_economizer.py"
+        real_mtime = real_te.stat().st_mtime
+
+        # 1. Stale repo copy (mtime older than real token_economizer.py) is skipped in favor of real fresher script
+        with tempfile.TemporaryDirectory() as tmp_old:
+            temp_repo = Path(tmp_old)
+            stale_dir = temp_repo / ".antigravity" / "scripts"
+            stale_dir.mkdir(parents=True)
+            stale_te = stale_dir / "token_economizer.py"
+            stale_marker = temp_repo / "stale_ran.txt"
+            stale_te.write_text(
+                f"from pathlib import Path\nPath({json.dumps(str(stale_marker))}).write_text('stale', encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            older_ts = real_mtime - 60.0
+            os.utime(stale_te, (older_ts, older_ts))
+
+            tp = temp_repo / "transcript.jsonl"
+            tp.write_text(
+                json.dumps({"type": "PLANNER_RESPONSE", "step_index": 0, "tool_calls": [{"name": "run_command", "arguments": {"CommandLine": "python -m pytest -q"}}]}) + "\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                ["node", str(stop_script)],
+                cwd=str(temp_repo),
+                input=json.dumps({
+                    "fullyIdle": True,
+                    "terminationReason": "NO_TOOL_CALL",
+                    "cwd": str(temp_repo),
+                    "transcriptPath": str(tp),
+                }),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout), {"decision": ""})
+            self.assertFalse(stale_marker.exists(), "Stale repo token_economizer.py must NOT run when fresher candidate exists")
+            self.assertTrue((temp_repo / ".antigravity" / "token_economizer_state").is_dir())
+
+        # 2. Fresher repoDir/core_framework/scripts/token_economizer.py (D3 symmetric candidate, mtime +60s) wins
+        with tempfile.TemporaryDirectory() as tmp_new:
+            temp_repo = Path(tmp_new)
+            core_dir = temp_repo / "core_framework" / "scripts"
+            core_dir.mkdir(parents=True)
+            fresh_te = core_dir / "token_economizer.py"
+            fresh_marker = temp_repo / "fresh_core_ran.txt"
+            fresh_te.write_text(
+                f"from pathlib import Path\nPath({json.dumps(str(fresh_marker))}).write_text('fresh', encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            future_ts = max(time.time(), real_mtime) + 60.0
+            os.utime(fresh_te, (future_ts, future_ts))
+
+            tp = temp_repo / "transcript.jsonl"
+            tp.write_text("{}\n", encoding="utf-8")
+            proc = subprocess.run(
+                ["node", str(stop_script)],
+                cwd=str(temp_repo),
+                input=json.dumps({
+                    "fullyIdle": True,
+                    "terminationReason": "NO_TOOL_CALL",
+                    "cwd": str(temp_repo),
+                    "transcriptPath": str(tp),
+                }),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(fresh_marker.is_file(), "Fresher repoDir/core_framework/scripts/token_economizer.py must win")
+
+    def test_m5_adaptive_plan_directive_and_hydrogen_low_librarian(self):
+        """M5: /asw-plan on C1_LIGHT skips static Carbon High mandate, delegates web/doc lookup to asw-librarian (Hydrogen Low / flash), and /asw-xhigh + /asw_xhigh lock C3_FRONTIER/xhigh."""
+        plan_msg = self._run_hook("/asw-plan find info on QLoRA and write simple overview")["injectSteps"][0]["userMessage"]
+        self.assertIn("ASW PLAN MODE ENABLED!", plan_msg)
+        self.assertNotIn("Convert the user request into a decision-complete plan on Gemini 4 Carbon (High)", plan_msg)
+        self.assertIn("asw-librarian", plan_msg)
+        self.assertIn("Hydrogen Low", plan_msg)
+        self.assertIn('Model="flash"', plan_msg)
+        self.assertIn("ADAPTIVE EFFORT ROUTING (Profile: C1_LIGHT", plan_msg)
+
+        for cmd in ("/asw-xhigh fix typo in README", "/asw_xhigh fix typo in README"):
+            with self.subTest(cmd=cmd):
+                xh_msg = self._run_hook(cmd)["injectSteps"][0]["userMessage"]
+                self.assertIn("Profile: C3_FRONTIER", xh_msg)
+                self.assertIn("xhigh", xh_msg)
+                self.assertIn("FULL-HIGH/XHIGH LOCKED", xh_msg)
+
 
 if __name__ == "__main__":
     unittest.main()

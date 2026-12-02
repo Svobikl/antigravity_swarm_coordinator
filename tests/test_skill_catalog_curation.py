@@ -13,7 +13,7 @@ CORE_COORDINATOR_SKILLS = frozenset({
     "completion-auditor", "documentation-handoff-agent",
     "invariant-auditor", "report-consistency-auditor",
     "research-validity-auditor", "semantic-completion-auditor",
-    "asw", "asw_xhigh", "asw-cleanup", "asw-comment-check", "asw-debug", "asw-goal",
+    "asw", "asw-xhigh", "asw-cleanup", "asw-comment-check", "asw-debug", "asw-goal",
     "asw-harness-adapt", "asw-loop", "asw-lsp", "asw-plan", "asw-programming",
     "asw-refactor", "asw-remove-ai-slops", "asw-review", "asw-rules",
     "asw-start-work", "asw-test-gui", "asw-ui-ux", "rtk-token-killer", "context-hub", "obs-memory", "agent-memory", "agent-memory-mcp",
@@ -1517,30 +1517,35 @@ class TestSkillCatalogCuration(unittest.TestCase):
                 curate_mod.curate_catalog(dry_run=True)
 
     def test_m6_asw_xhigh_skill_mirrors_hook_lock_and_asw_docs(self):
-        """M6: Skill #204 (asw_xhigh) exists across repo & home mirrors, /asw_xhigh locks full-High/xhigh, and asw/SKILL.md contrasts adaptive vs asw_xhigh."""
+        """M3/M6: Skill #204 (asw-xhigh) exists across repo & home mirrors with 0 underscored skill dirs, both /asw-xhigh & /asw_xhigh lock full-High/xhigh, and asw/SKILL.md documents adaptive vs asw-xhigh."""
         import json
         import subprocess
 
         repo_root = Path(__file__).resolve().parent.parent
+        underscored_cfg = [d.name for d in self.cfg_dir.iterdir() if d.is_dir() and "_" in d.name]
+        self.assertEqual(underscored_cfg, [], f"Skill dirs in {self.cfg_dir} must be lowercase hyphenated (no '_'): {underscored_cfg}")
+        self.assertFalse((repo_root / "core_framework" / "skills" / "asw_xhigh").exists(), "Legacy asw_xhigh dir must be removed")
+        self.assertFalse((repo_root / "plugins" / "antigravity-swarm" / "skills" / "asw_xhigh").exists(), "Legacy asw_xhigh dir must be removed")
+
         xhigh_roots = [
-            repo_root / "core_framework" / "skills" / "asw_xhigh" / "SKILL.md",
-            repo_root / "plugins" / "antigravity-swarm" / "skills" / "asw_xhigh" / "SKILL.md",
-            self.cfg_dir / "asw_xhigh" / "SKILL.md",
-            self.ide_dir / "asw_xhigh" / "SKILL.md",
-            self.ag_dir / "asw_xhigh" / "SKILL.md",
+            repo_root / "core_framework" / "skills" / "asw-xhigh" / "SKILL.md",
+            repo_root / "plugins" / "antigravity-swarm" / "skills" / "asw-xhigh" / "SKILL.md",
+            self.cfg_dir / "asw-xhigh" / "SKILL.md",
+            self.ide_dir / "asw-xhigh" / "SKILL.md",
+            self.ag_dir / "asw-xhigh" / "SKILL.md",
         ]
         ref_bytes: bytes | None = None
         for md in xhigh_roots:
-            self.assertTrue(md.is_file(), f"Missing asw_xhigh SKILL.md at {md}")
+            self.assertTrue(md.is_file(), f"Missing asw-xhigh SKILL.md at {md}")
             raw = md.read_bytes()
             self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), f"BOM found in {md}")
             self.assertNotIn(b"\r", raw, f"CRLF found in {md}")
             if ref_bytes is None:
                 ref_bytes = raw
             else:
-                self.assertEqual(raw, ref_bytes, f"asw_xhigh SKILL.md out of sync at {md}")
+                self.assertEqual(raw, ref_bytes, f"asw-xhigh SKILL.md out of sync at {md}")
             txt = raw.decode("utf-8")
-            self.assertIn("name: asw_xhigh", txt)
+            self.assertIn("name: asw-xhigh", txt)
             self.assertIn("xhigh", txt)
             self.assertIn("C3_FRONTIER", txt)
 
@@ -1553,30 +1558,32 @@ class TestSkillCatalogCuration(unittest.TestCase):
         ):
             self.assertTrue(asw_md.is_file(), f"Missing asw/SKILL.md at {asw_md}")
             asw_txt = asw_md.read_text(encoding="utf-8")
-            self.assertIn("asw_xhigh", asw_txt, f"{asw_md} must document legacy full-High escape /asw_xhigh")
+            self.assertIn("asw-xhigh", asw_txt, f"{asw_md} must document legacy full-High escape /asw-xhigh")
             self.assertIn("C0_NANO", asw_txt, f"{asw_md} must document adaptive 4-profile routing")
 
         hook_script = repo_root / "plugins" / "antigravity-swarm" / "scripts" / "asw-hook.mjs"
-        res = subprocess.run(
-            ["node", str(hook_script)],
-            cwd=str(repo_root),
-            input=json.dumps({
-                "invocationNum": 1,
-                "modelName": "gemini-4-hydrogen",
-                "lastUserInput": "/asw_xhigh fix typo in README",
-                "cwd": str(repo_root),
-            }),
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=True,
-        )
-        msg = json.loads(res.stdout).get("injectSteps", [{}])[0].get("userMessage", "")
-        self.assertIn("ASW LOOP MODE ENABLED!", msg)
-        self.assertIn("FULL-HIGH/XHIGH LOCKED (asw_xhigh)", msg)
-        self.assertIn("Profile: C3_FRONTIER", msg)
-        self.assertIn("full_quad_frontier", msg)
-        self.assertIn("--effort xhigh", msg)
+        for xhigh_cmd in ("/asw-xhigh fix typo in README", "/asw_xhigh fix typo in README"):
+            with self.subTest(xhigh_cmd=xhigh_cmd):
+                res = subprocess.run(
+                    ["node", str(hook_script)],
+                    cwd=str(repo_root),
+                    input=json.dumps({
+                        "invocationNum": 1,
+                        "modelName": "gemini-4-hydrogen",
+                        "lastUserInput": xhigh_cmd,
+                        "cwd": str(repo_root),
+                    }),
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=True,
+                )
+                msg = json.loads(res.stdout).get("injectSteps", [{}])[0].get("userMessage", "")
+                self.assertIn("ASW LOOP MODE ENABLED!", msg)
+                self.assertIn("FULL-HIGH/XHIGH LOCKED", msg)
+                self.assertIn("Profile: C3_FRONTIER", msg)
+                self.assertIn("full_quad_frontier", msg)
+                self.assertIn("--effort xhigh", msg)
 
 
 if __name__ == "__main__":

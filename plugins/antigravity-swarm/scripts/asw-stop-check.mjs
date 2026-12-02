@@ -77,19 +77,55 @@ function captureQuotaExhaustedCheckpoint(payload, cwd) {
   }
 }
 
+function pickFreshestCandidate(candidates, capabilityMarker = "") {
+  let bestPath = null;
+  let bestCap = -1;
+  let bestMtimeMs = -1;
+  for (const c of candidates) {
+    if (!c || !existsSync(c)) continue;
+    try {
+      const st = statSync(c);
+      const mtimeMs = Number.isFinite(st?.mtimeMs) ? st.mtimeMs : 0;
+      let capRank = 2;
+      if (capabilityMarker && Number.isFinite(st?.size) && st.size >= 8192) {
+        try {
+          capRank = readFileSync(c, "utf8").includes(capabilityMarker) ? 2 : 1;
+        } catch {
+          capRank = 1;
+        }
+      }
+      if (bestPath === null || capRank > bestCap || (capRank === bestCap && mtimeMs > bestMtimeMs)) {
+        bestPath = c;
+        bestCap = capRank;
+        bestMtimeMs = mtimeMs;
+      }
+    } catch {
+      if (bestPath === null) {
+        bestPath = c;
+        bestCap = 0;
+        bestMtimeMs = 0;
+      }
+    }
+  }
+  return bestPath;
+}
+
 function foldTranscriptOnStop(payload, repoDir) {
   const envVal = String(process.env.ASW_TOKEN_ECONOMIZER_ENABLED ?? "").trim().toLowerCase();
   if (envVal === "0" || envVal === "false" || envVal === "no" || envVal === "off") return;
   const transcriptPath = payload?.transcriptPath;
   if (typeof transcriptPath !== "string" || !transcriptPath.trim() || !existsSync(transcriptPath)) return;
   const candidates = [
-    join(__dirname, "..", "..", "..", ".antigravity", "scripts", "token_economizer.py"),
     repoDir ? join(repoDir, ".antigravity", "scripts", "token_economizer.py") : "",
+    repoDir ? join(repoDir, "core_framework", "scripts", "token_economizer.py") : "",
+    join(__dirname, "..", "..", "..", "core_framework", "scripts", "token_economizer.py"),
+    join(__dirname, "..", "..", "..", ".antigravity", "scripts", "token_economizer.py"),
     join(process.cwd(), ".antigravity", "scripts", "token_economizer.py"),
+    join(process.cwd(), "core_framework", "scripts", "token_economizer.py"),
     join(homedir(), ".gemini", "scripts", "token_economizer.py"),
     join(homedir(), ".gemini", ".antigravity", "scripts", "token_economizer.py"),
   ].filter(Boolean);
-  const tePath = candidates.find((c) => existsSync(c));
+  const tePath = pickFreshestCandidate(candidates);
   if (!tePath) return;
   try {
     spawnSync(

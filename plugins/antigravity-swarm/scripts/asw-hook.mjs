@@ -63,18 +63,51 @@ function isTokenEconomizerEnabled(repoDir) {
   return true;
 }
 
+function pickFreshestCandidate(candidates, capabilityMarker = "") {
+  let bestPath = null;
+  let bestCap = -1;
+  let bestMtimeMs = -1;
+  for (const c of candidates) {
+    if (!c || !existsSync(c)) continue;
+    try {
+      const st = statSync(c);
+      const mtimeMs = Number.isFinite(st?.mtimeMs) ? st.mtimeMs : 0;
+      let capRank = 2;
+      if (capabilityMarker && Number.isFinite(st?.size) && st.size >= 8192) {
+        try {
+          capRank = readFileSync(c, "utf8").includes(capabilityMarker) ? 2 : 1;
+        } catch {
+          capRank = 1;
+        }
+      }
+      if (bestPath === null || capRank > bestCap || (capRank === bestCap && mtimeMs > bestMtimeMs)) {
+        bestPath = c;
+        bestCap = capRank;
+        bestMtimeMs = mtimeMs;
+      }
+    } catch {
+      if (bestPath === null) {
+        bestPath = c;
+        bestCap = 0;
+        bestMtimeMs = 0;
+      }
+    }
+  }
+  return bestPath;
+}
+
 function resolveTokenEconomizer(repoDir) {
   const candidates = [
-    join(__dirname, "..", "..", "..", ".antigravity", "scripts", "token_economizer.py"),
     repoDir ? join(repoDir, ".antigravity", "scripts", "token_economizer.py") : "",
+    repoDir ? join(repoDir, "core_framework", "scripts", "token_economizer.py") : "",
+    join(__dirname, "..", "..", "..", "core_framework", "scripts", "token_economizer.py"),
+    join(__dirname, "..", "..", "..", ".antigravity", "scripts", "token_economizer.py"),
     join(process.cwd(), ".antigravity", "scripts", "token_economizer.py"),
+    join(process.cwd(), "core_framework", "scripts", "token_economizer.py"),
     join(homedir(), ".gemini", "scripts", "token_economizer.py"),
     join(homedir(), ".gemini", ".antigravity", "scripts", "token_economizer.py"),
   ].filter(Boolean);
-  for (const c of candidates) {
-    if (existsSync(c)) return c;
-  }
-  return null;
+  return pickFreshestCandidate(candidates);
 }
 
 function isSessionStartEvent(payload) {
@@ -146,10 +179,7 @@ function resolveDecisionRouter(repoDir) {
     join(homedir(), ".gemini", "scripts", "decision_router.py"),
     join(homedir(), ".gemini", ".antigravity", "scripts", "decision_router.py"),
   ].filter(Boolean);
-  for (const c of candidates) {
-    if (existsSync(c)) return c;
-  }
-  return null;
+  return pickFreshestCandidate(candidates, "compute_effort_and_topology");
 }
 
 function isDecisionModelEnabled(repoDir) {
@@ -328,14 +358,15 @@ function promptFromTranscript(transcriptPath) {
   return "";
 }
 
-const PLAN_DIRECTIVE = `ASW PLAN MODE ENABLED! (Model Tier: Gemini 4 Carbon High)
+const PLAN_DIRECTIVE = `ASW PLAN MODE ENABLED! (Adaptive Plan Mode | C0_NANO..C3_FRONTIER)
 
-Convert the user request into a decision-complete plan on Gemini 4 Carbon (High) (Model="pro").
+Convert the request into a decision-complete plan following the routed effort profile.
 - Ground the plan in this repository before asking questions.
+- Delegate web or doc lookups to \`asw-librarian\` (Hydrogen Low, \`Model="flash"\`); reserve Carbon High for \`C3_FRONTIER\` or \`asw-xhigh\`.
 - Start with \`## User Intent & Anti-Shortcut Contract\`: verbatim \`REQ-1..N\`, Authoritative Source of Truth, Forbidden Shortcuts.
 - Enforce Zero Heuristic Substitution: never replace trained models, math specs, or real APIs with heuristic or synthetic fallbacks.
-- Enforce Quad-Model routing: research/planning on Gemini 4 Carbon (High) (Model="pro"); opposition audits on Claude Opus 5.5.
-- Run standard reviews/debugging/coordination on Gemini 4 Neon (High) (Model="pro"); coding/TDD on Gemini 4 Hydrogen (High) (Model="flash").
+- Follow routed tiers: \`C0_NANO\`/\`C1_LIGHT\` inline compact, \`C2_STANDARD\` on Gemini 4 Neon (High), \`C3_FRONTIER\`/\`asw-xhigh\` on Carbon High + Claude Opus 5.5.
+- Run standard reviews or coordination on Gemini 4 Neon (High); run coding and TDD on Gemini 4 Hydrogen (High).
 - Write \`.asw/plans/<slug>.md\` with \`## TL;DR\`, \`<!-- <frozen-after-approval> -->\`, Intent/Boundaries, \`## I/O & Edge-Case Matrix\`, \`<!-- </frozen-after-approval> -->\`.
 - Include \`## Code Map\`, \`## Execution Tasks\` (\`- [ ]\`), \`## Plan Change Log\`, and \`## Review Triage Log\`.
 - Keep single goal (900-1600 tokens); move secondary work to \`.asw/plans/deferred-work.md\`.
@@ -344,12 +375,12 @@ Convert the user request into a decision-complete plan on Gemini 4 Carbon (High)
 - Cover happy, negative/edge, and regression QA; mocks never replace Layer 3 proof.
 - End with \`Next: start-work <plan-name>\`; never write code in plan mode unless requested.`;
 
-const GOAL_DIRECTIVE = `ASW GOAL MODE ENABLED! (Plan: Gemini 4 Carbon High | Review: Gemini 4 Neon High | Exec: Gemini 4 Hydrogen High)
+const GOAL_DIRECTIVE = `ASW GOAL MODE ENABLED! (Adaptive Effort Routing | Default: C3_FRONTIER)
 
 - Preserve objective across turns with Zero Heuristic Substitution and \`User Intent & Anti-Shortcut Contract\`.
-- Use Gemini 4 Carbon (High) (Model="pro") only for initial research/planning; Claude Opus 5.5 handles opposing reviews.
-- Use Gemini 4 Neon (High) (Model="pro") for standard reviews, debugging, and orchestration.
-- Dispatch Gemini 4 Hydrogen (High) (Model="flash") for leaf coding, TDD, and routine tasks.
+- Delegate web/doc lookups to \`asw-librarian\` (Hydrogen Low, \`Model="flash"\`); use Gemini 4 Carbon (High) only for \`C3_FRONTIER\` planning.
+- Use Gemini 4 Neon (High) (\`Model="pro"\`) for standard reviews and orchestration; use Claude Opus 5.5 for \`C3_FRONTIER\` opposition.
+- Dispatch Gemini 4 Hydrogen (High) (\`Model="flash"\`) for leaf coding, TDD, and routine tasks.
 - Define success criteria and Forbidden Shortcuts before coding.
 - Verify L1 Static/Build, L2 happy/negative/parity tests, and L3 real-surface execution per criterion.
 - Track blockers, retries, cleanup receipts, Prompt-to-Code Traceability Matrix, and completion audits.
@@ -377,10 +408,11 @@ Remove AI clutter while preserving exact behavior.
 - Remove dead code, obvious comments, needless guards, stale shims, and duplicate branches only when safe.
 - Keep boundary validation and "why" comments; run 3-layer and real-surface QA when behavior changes.`;
 
-const LOOP_DIRECTIVE = `ASW LOOP MODE ENABLED! (Plan: Gemini 4 Carbon High | Review: Gemini 4 Neon High | Exec: Gemini 4 Hydrogen High)
+const LOOP_DIRECTIVE = `ASW LOOP MODE ENABLED! (Adaptive: C0_NANO..C3_FRONTIER | XHIGH: Carbon + Opus 5.5)
 
-Ship the outcome end-to-end through Antigravity CLI surfaces.
-- Draft \`User Intent & Anti-Shortcut Contract\` and initial plan on Gemini 4 Carbon (High) (Model="pro").
+Ship the outcome end-to-end through Antigravity CLI surfaces following the routed effort profile.
+- Draft \`User Intent & Anti-Shortcut Contract\` per routed profile; reserve Gemini 4 Carbon (High) for \`C3_FRONTIER\` or \`asw-xhigh\`.
+- Delegate external web/doc lookups to \`asw-librarian\` (Hydrogen Low, \`Model="flash"\`).
 - Enforce Zero Heuristic Substitution & Golden Reference End-to-End Decision Parity: never substitute heuristic logits, catch-alls, or gate bypasses.
 - Reuse Ladder (6 rungs): 1 reuse, 2 compose, 3 extend, 4 extract, 5 temporary \`# shortcut: <cap>, <trigger>\`, 6 rewrite.
 - Verify reference-vs-target pipeline parity across normal execution, boundary vetoes, and termination lifecycles.
@@ -395,10 +427,10 @@ Ship the outcome end-to-end through Antigravity CLI surfaces.
 - Run \`python .antigravity/scripts/invoke_opus_reviewer.py --mode diff-review --files "<changed_files>" --plan ".asw/plans/<slug>.md"\`; avoid PowerShell \`>\`/\`>>\` or unconfirmed \`Remove-Item\`.
 - If Claude Opus 5.5 credits exhaust, \`invoke_opus_reviewer.py\` + Gemini 4 Neon (High) serve as fallback gate.
 - On quota exhaustion, run omniroute_guard.py for consent on loopback 127.0.0.1:20128/v1; never auto-switch or enable mitm.
-- MANDATORY SUBAGENT & MODEL-TIER ESCALATION GATE: never run planning, coding, and review inline in one Gemini 4 Hydrogen thread; call \`invoke_subagent\`:
-  1. Call \`invoke_subagent(TypeName="asw-planner", Role="ASW Architect & Planner", Model="pro", ...)\` for \`.asw/plans/<slug>.md\` on Pro.
+- MANDATORY SUBAGENT & MODEL-TIER ESCALATION GATE: on \`C2_STANDARD\`, \`C3_FRONTIER\`, or \`asw-xhigh\`, never run all phases inline; call \`invoke_subagent\`:
+  1. Call \`invoke_subagent(TypeName="asw-planner", Role="ASW Architect & Planner", Model="pro", ...)\` for \`.asw/plans/<slug>.md\` on \`C2_STANDARD\`/\`C3_FRONTIER\`.
   2. Call \`invoke_subagent(TypeName="asw-implementer", Role="ASW Leaf Implementer", Model="flash", ...)\` for context-free RED-to-GREEN coding from \`{plan_file}\` and \`## Code Map\`.
-  3. Call \`invoke_subagent(TypeName="asw-reviewer", Role="ASW 5-Lens Reviewer", Model="pro", ...)\` with \`invoke_opus_reviewer.py --mode diff-review\` on Neon High + Opus 5.5.`;
+  3. Call \`invoke_subagent(TypeName="asw-reviewer", Role="ASW 5-Lens Reviewer", Model="pro", ...)\` (or \`asw-reviewer-lite\` on \`C1_LIGHT\`) with \`invoke_opus_reviewer.py --mode diff-review\`.`;
 
 const REVIEW_DIRECTIVE = `ASW REVIEW MODE ENABLED! (Gemini 4 Neon High + Claude Opus 5.5 + 5-Lens)
 

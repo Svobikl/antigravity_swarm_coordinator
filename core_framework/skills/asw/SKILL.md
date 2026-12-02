@@ -16,9 +16,10 @@ In Antigravity, the UI model selector only sets the model of the **main conversa
 1. **Step 1 — Recall, Clarify Gate & Mode Classification (`step-01-clarify-and-route`):**
    - Run `python .antigravity/scripts/memory_manager.py --recall --project-path . --task-type code` to load project memory and lessons.
    - Classify the request into Mode 0-5 (`GLOBAL_DEVELOPMENT_RULES.md`) and honor `ASW SPEC-KIT CLARIFY GATE` when emitted (repo/Obsidian grounding -> `### Assumptions` -> single `<= 3` `ask_question` batch -> `### Clarifications`). (Only Mode 0 operational commands or Mode 1 read-only diagnostic questions may run without an implementation subagent wave.)
-2. **Step 2 — Plan, `<frozen-after-approval>` Contract & `Code Map` (`step-02-plan` -> `Gemini 4 Carbon High` + `Claude Opus 5.5`):**
-   - **If the main conversation is running on `Gemini 4 Hydrogen` (`flash`), you are FORBIDDEN from authoring the architectural plan inline on Hydrogen.** You MUST call:
-     `invoke_subagent(TypeName="asw-planner", Role="ASW Architect & Planner (Carbon High)", Model="pro", Prompt="Draft .asw/plans/<slug>.md with <frozen-after-approval> (Intent, Boundaries, I/O & Edge-Case Matrix M1..Mn) and ## Code Map, then validate with bmad_lint_spine.py --mode plan-contract and invoke_opus_reviewer.py --mode plan-review.")`
+2. **Step 2 — Plan, `<frozen-after-approval>` Contract & `Code Map` (`step-02-plan` -> Adaptive `C0_NANO..C3_FRONTIER`):**
+   - Obey the routed `ADAPTIVE EFFORT ROUTING` profile: `C0_NANO`/`C1_LIGHT` skip `Carbon High` & `Opus 5.5` (inline/compact plan + `asw-reviewer-lite`); `C2_STANDARD` routes planning/review to `Gemini 4 Neon (High)`; only `C3_FRONTIER` or `/asw-xhigh` (`asw_xhigh`) requires `Gemini 4 Carbon (High)` + `Claude Opus 5.5`.
+   - **On `C2_STANDARD`, `C3_FRONTIER`, or `/asw-xhigh` when the main conversation is running on `Gemini 4 Hydrogen` (`flash`), you are FORBIDDEN from authoring the architectural plan inline on Hydrogen.** Call:
+     `invoke_subagent(TypeName="asw-planner", Role="ASW Architect & Planner", Model="pro", Prompt="Draft .asw/plans/<slug>.md with <frozen-after-approval> (Intent, Boundaries, I/O & Edge-Case Matrix M1..Mn) and ## Code Map, then validate with bmad_lint_spine.py --mode plan-contract and invoke_opus_reviewer.py --mode plan-review.")`
    - (If the main conversation is already running on `Pro` / `Carbon High`, you may author `.asw/plans/<slug>.md` directly or via `asw-planner`, and audit it via `bmad_lint_spine.py --mode plan-contract` + `invoke_opus_reviewer.py --mode plan-review` until `Verdict: PLAN_APPROVED`.)
 3. **Step 3 — Context-Free Leaf Implementation & TDD (`step-03-implement` -> `Gemini 4 Hydrogen High`):**
    - Record `baseline_revision` (Git HEAD short SHA) in `.asw/plans/<slug>.md`.
@@ -46,13 +47,13 @@ In Antigravity, the UI model selector only sets the model of the **main conversa
 
 ## Hook Aliases
 
-The installed PreInvocation hook (`hooks.json` -> `asw-hook.mjs`) wakes this mode from `asw`, `asw-loop`, and `swarmwork`, and wakes full-High/xhigh mode from `/asw_xhigh`, `asw-xhigh`, and `--xhigh`.
+The installed PreInvocation hook (`hooks.json` -> `asw-hook.mjs`) wakes this mode from `asw`, `asw-loop`, and `swarmwork`, and wakes full-High/xhigh mode from `/asw-xhigh`, `/asw_xhigh`, and `--xhigh`.
 
-## Adaptive 4-Profile Effort Routing vs. Legacy `/asw_xhigh`
+## Adaptive 4-Profile Effort Routing vs. Legacy `/asw-xhigh` (`asw_xhigh`)
 
 - **Default `/asw` Adaptive Routing (`C0_NANO..C3_FRONTIER`):** `decision_router.py --mode route-effort` selects `C0_NANO` (`solo_fast`, `Hydrogen low`/`flash_lite`, `deterministic_only`), `C1_LIGHT` (`exec_plus_light_opponent`, `asw-reviewer-lite` on `Neon low`), `C2_STANDARD` (`lean_quad_swarm`, per-wave `TAB` `Effort:` `low|medium|high|xhigh` + `Neon high` + `invoke_opus_reviewer.py`), or `C3_FRONTIER` (`full_quad_frontier`, `Carbon high` + `Hydrogen high|xhigh` + `Opus 5.5`).
 - **5-Trigger Safety Cascade:** Automatically escalates `C0_NANO`/`C1_LIGHT` to `C3_FRONTIER` (`Gemini 4 Neon (High) + Claude Opus 5.5`) on `test_failure_strikes >= 2`, Floor Guard fail, `STING` mutation score `< 0.75`, deceptive diff touching high-risk paths (`auth`/`crypto`/`jwt`/`rbac`/`security`/`payment`/`concurrency`/`migration`), or `ESCALATE_TO_HIGH` in reviewer output.
-- **Legacy Full-High/xhigh Escape (`asw_xhigh`):** Invoke `/asw_xhigh` (or `--xhigh`, or set `ASW_ADAPTIVE_EFFORT_ENABLED=0`) to bypass adaptive scaling and lock `C3_FRONTIER` / `xhigh` (`FULL-HIGH/XHIGH LOCKED (asw_xhigh)`).
+- **Legacy Full-High/xhigh Escape (`asw-xhigh` / `asw_xhigh`):** Invoke `/asw-xhigh` (or `/asw_xhigh`, `--xhigh`, or set `ASW_ADAPTIVE_EFFORT_ENABLED=0`) to bypass adaptive scaling and lock `C3_FRONTIER` / `xhigh` (`FULL-HIGH/XHIGH LOCKED (asw_xhigh)`).
 
 ## Automatic Sub-Skill Orchestration & Mode-1 Routing
 
@@ -67,7 +68,7 @@ The installed PreInvocation hook (`hooks.json` -> `asw-hook.mjs`) wakes this mod
 
 - Keep a visible success contract near the top of the working notes.
 - Prefer one thin vertical slice over many half-edited files.
-- Spawn `asw-explorer` (`Model="flash"`) for read-only mapping, `asw-librarian` (`Model="pro"`) for current external docs, `asw-planner` (`Model="pro"`) for planning, `asw-implementer` (`Model="flash"`) for bounded coding, and `asw-reviewer` (`Model="pro"`) for final verification.
+- Spawn `asw-explorer` (`Model="flash"`) for read-only mapping, `asw-librarian` (`Model="flash"`, Gemini 4 Hydrogen Low) for current external docs, `asw-planner` (`Model="pro"` on `C2_STANDARD`/`C3_FRONTIER`) for planning, `asw-implementer` (`Model="flash"`) for bounded coding, and `asw-reviewer` (`Model="pro"`) or `asw-reviewer-lite` (`C1_LIGHT`) for verification.
 - Serialize dependent waves across `asw-implementer` subagent invocations so file ownership stays clear.
 - When the task touches install, hooks, package contents, README, or screenshots, verify the shipped surface instead of only unit tests.
 - Stop and surface a blocker only after local discovery and at least one fallback path fail.
