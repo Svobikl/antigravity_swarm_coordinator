@@ -63,7 +63,31 @@ function isTokenEconomizerEnabled(repoDir) {
   return true;
 }
 
-function pickFreshestCandidate(candidates, capabilityMarker = "") {
+function scriptCapabilityRank(filePath, fileSize, capabilityMarkers = []) {
+  const markers = Array.isArray(capabilityMarkers)
+    ? capabilityMarkers.filter(Boolean)
+    : capabilityMarkers
+      ? [String(capabilityMarkers)]
+      : [];
+  if (markers.length === 0) return 2;
+  const topRank = markers.length + 1;
+  if (!Number.isFinite(fileSize) || fileSize < 8192) {
+    return topRank;
+  }
+  try {
+    const content = readFileSync(filePath, "utf8");
+    for (let i = markers.length - 1; i >= 0; i -= 1) {
+      if (content.includes(markers[i])) {
+        return i + 2;
+      }
+    }
+    return 1;
+  } catch {
+    return 1;
+  }
+}
+
+function pickFreshestCandidate(candidates, capabilityMarkers = []) {
   let bestPath = null;
   let bestCap = -1;
   let bestMtimeMs = -1;
@@ -72,14 +96,7 @@ function pickFreshestCandidate(candidates, capabilityMarker = "") {
     try {
       const st = statSync(c);
       const mtimeMs = Number.isFinite(st?.mtimeMs) ? st.mtimeMs : 0;
-      let capRank = 2;
-      if (capabilityMarker && Number.isFinite(st?.size) && st.size >= 8192) {
-        try {
-          capRank = readFileSync(c, "utf8").includes(capabilityMarker) ? 2 : 1;
-        } catch {
-          capRank = 1;
-        }
-      }
+      const capRank = scriptCapabilityRank(c, st?.size, capabilityMarkers);
       if (bestPath === null || capRank > bestCap || (capRank === bestCap && mtimeMs > bestMtimeMs)) {
         bestPath = c;
         bestCap = capRank;
@@ -179,7 +196,97 @@ function resolveDecisionRouter(repoDir) {
     join(homedir(), ".gemini", "scripts", "decision_router.py"),
     join(homedir(), ".gemini", ".antigravity", "scripts", "decision_router.py"),
   ].filter(Boolean);
-  return pickFreshestCandidate(candidates, "compute_effort_and_topology");
+  return pickFreshestCandidate(candidates, ["compute_effort_and_topology", "resolve_hydrogen_backend"]);
+}
+
+function isLocalHydrogenAutoEnabled(repoDir) {
+  const envVal = process.env.ASW_LOCAL_HYDROGEN_AUTO;
+  if (envVal !== undefined && String(envVal).trim()) {
+    const s = String(envVal).trim().toLowerCase();
+    if (s === "0" || s === "false" || s === "no" || s === "off" || s === "disabled") return false;
+    return true;
+  }
+  const configPaths = [
+    repoDir ? join(repoDir, ".antigravity", "decision_config.json") : "",
+    join(process.cwd(), ".antigravity", "decision_config.json"),
+    join(__dirname, "..", "..", "..", ".antigravity", "decision_config.json"),
+    join(homedir(), ".gemini", "decision_config.json"),
+    join(homedir(), ".gemini", ".antigravity", "decision_config.json"),
+  ].filter(Boolean);
+  for (const cp of configPaths) {
+    if (existsSync(cp)) {
+      try {
+        const parsed = JSON.parse(readFileSync(cp, "utf8"));
+        if (typeof parsed?.local_hydrogen_auto === "boolean") {
+          return parsed.local_hydrogen_auto;
+        }
+      } catch {
+        // continue
+      }
+    }
+  }
+  return true;
+}
+
+function hasExplicitLocalHydrogenOptIn() {
+  const envVal = process.env.ASW_LOCAL_HYDROGEN_AUTO;
+  if (envVal === undefined) return false;
+  const s = String(envVal).trim().toLowerCase();
+  return s === "1" || s === "true" || s === "yes" || s === "on";
+}
+
+export function buildLocalHydrogenDirective(hb) {
+  if (!hb || typeof hb !== "object") return "";
+  const status = String(hb.status ?? "").trim();
+  if (status === "LOCAL_HYDROGEN_DISABLED" || status === "DISABLED") return "";
+  if (hb.active === true && status === "LOCAL_HYDROGEN_ACTIVE") {
+    const sanitizeToken = (val) =>
+      String(val ?? "")
+        .replace(/[\x00-\x1f\x7f`$;&|'"\\\s]+/g, "")
+        .trim();
+    const ep = sanitizeToken(hb.endpoint);
+    const model = sanitizeToken(hb.model);
+    if (!ep || !model) return "";
+    return [
+      `LOCAL_HYDROGEN_ACTIVE (endpoint=${ep} | model=${model}):`,
+      `- Run Hydrogen tasks via \`python .antigravity/scripts/local_hydrogen_runner.py --endpoint "${ep}" --model "${model}" --task "<prompt>" --json\`.`,
+      `- On \`FALLBACK_TO_HYDROGEN\`, immediately retry via \`invoke_subagent(..., Model="flash")\`.`,
+    ].join("\n");
+  }
+  if (status === "LOCAL_HYDROGEN_FALLBACK" || hb.active === false) {
+    return [
+      `LOCAL_HYDROGEN_FALLBACK: gemini-4-hydrogen (flash).`,
+      `- No local LLM server responded; dispatch Hydrogen tasks via \`invoke_subagent(..., Model="flash")\`.`,
+    ].join("\n");
+  }
+  return "";
+}
+
+function querySessionStartLocalHydrogen(repoDir) {
+  if (!isDecisionModelEnabled(repoDir) || !isLocalHydrogenAutoEnabled(repoDir)) return "";
+  const routerPath = resolveDecisionRouter(repoDir);
+  if (!routerPath) return "";
+  try {
+    const safeCwd = repoDir && existsSync(repoDir) ? repoDir : undefined;
+    const res = spawnSync(
+      pythonBin(),
+      [routerPath, "--mode", "route-effort", "--compact", "--text", "session start"],
+      {
+        timeout: 2000,
+        encoding: "utf8",
+        cwd: safeCwd,
+        env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+      }
+    );
+    if (res.status === 0 && res.stdout) {
+      const parsed = JSON.parse(res.stdout);
+      if (parsed?.enabled === false || parsed?.status === "disabled") return "";
+      return buildLocalHydrogenDirective(parsed?.hydrogen_backend);
+    }
+  } catch {
+    return "";
+  }
+  return "";
 }
 
 function isDecisionModelEnabled(repoDir) {
@@ -219,7 +326,7 @@ function queryAutoDecisionRouter(prompt, repoDir) {
       process.platform === "win32" ? "python" : "python3",
       [routerPath, "--mode", "route-prompt", "--compact", "--text", String(prompt)],
       {
-        timeout: 1500,
+        timeout: 2000,
         encoding: "utf8",
         cwd: safeCwd,
         env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
@@ -668,10 +775,19 @@ export function directiveFor(prompt, payload = {}, repoDir = "") {
     (isClarifyEligibleCmd || autoRouterOptIn);
 
   const effortBlock = buildEffortRoutingDirective(route, { isXhigh: hasXhigh });
+  const localHydrogenBlock =
+    !isConsultation &&
+    base &&
+    route &&
+    route.enabled !== false &&
+    isLocalHydrogenAutoEnabled(repoDir)
+      ? buildLocalHydrogenDirective(route.hydrogen_backend)
+      : "";
 
   const sections = [];
   if (base) sections.push(base);
   if (effortBlock && sections.length > 0) sections.push(effortBlock);
+  if (localHydrogenBlock && sections.length > 0) sections.push(localHydrogenBlock);
   if (wantsClarifyGate) sections.push(buildClarifyGateDirective(route));
   if (wantsReaGate) sections.push(buildReaGateDirective(route));
   if (hasExplicitTestGui || wantsAutoGui) sections.push(TEST_GUI_DIRECTIVE);
@@ -1045,11 +1161,24 @@ if (isMain) {
   const repoDir = resolveWorkspaceDir(payload);
 
   if (isSessionStartEvent(payload)) {
-    const rendered = safeMode(payload) ? "" : querySessionStartEnvFacts(repoDir);
-    if (!rendered) {
+    if (safeMode(payload)) {
       process.stdout.write("{}");
     } else {
-      process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: rendered } }] }));
+      const teEnabled = isTokenEconomizerEnabled(repoDir);
+      const steps = [];
+      if (teEnabled) {
+        const rendered = querySessionStartEnvFacts(repoDir);
+        if (rendered) {
+          steps.push({ systemMessage: { systemMessage: rendered } });
+        }
+      }
+      if (teEnabled || hasExplicitLocalHydrogenOptIn()) {
+        const localHydro = querySessionStartLocalHydrogen(repoDir);
+        if (localHydro) {
+          steps.push({ systemMessage: { systemMessage: localHydro } });
+        }
+      }
+      process.stdout.write(steps.length > 0 ? JSON.stringify({ injectSteps: steps }) : "{}");
     }
   } else {
     const rawPrompt = promptFrom(payload);

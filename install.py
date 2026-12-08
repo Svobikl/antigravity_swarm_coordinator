@@ -935,6 +935,7 @@ def run_install(
         "decision_model_enabled": not disable_decision_model,
         "token_economizer_installed": False,
         "omniroute_guard_installed": False,
+        "local_hydrogen_runner_installed": False,
         "laya_sdk_installed": False,
     }
 
@@ -1206,6 +1207,8 @@ def run_install(
         "preferred_checkpoint": "multilingual",
         "compact_question_schema": True,
         "use_local_snapshot_fastload": True,
+        "local_hydrogen_auto": True,
+        "local_llm_urls": [],
     }
     for src_cfg_cand in (
         repo_root / "core_framework" / "decision_config.json",
@@ -1264,6 +1267,17 @@ def run_install(
         summary["omniroute_guard_installed"] = True
     elif og_dest.is_file():
         summary["omniroute_guard_installed"] = True
+
+    lhr_dest = gemini_dir / "scripts" / "local_hydrogen_runner.py"
+    lhr_src = repo_root / ".antigravity" / "scripts" / "local_hydrogen_runner.py"
+    if not lhr_src.is_file():
+        lhr_src = repo_root / "core_framework" / "scripts" / "local_hydrogen_runner.py"
+    if lhr_src.is_file():
+        (gemini_dir / "scripts").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(lhr_src, lhr_dest)
+        summary["local_hydrogen_runner_installed"] = True
+    elif lhr_dest.is_file():
+        summary["local_hydrogen_runner_installed"] = True
 
     try:
         dr_spec = importlib.util.spec_from_file_location(

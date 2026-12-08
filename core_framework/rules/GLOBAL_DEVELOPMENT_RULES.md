@@ -698,4 +698,8 @@ Final Handoff
 3. **Per-Task `TAB` `Effort:` & Legacy `/asw-xhigh` (`asw_xhigh` Alias, `#204`):**
    - Plans declare per-task `TAB` `Effort:` (`low|medium|high|xhigh`) in `## Execution Tasks` (`extract_plan_task_efforts`).
    - Invoke `/asw-xhigh` (or `/asw_xhigh`, `asw_xhigh`, `--xhigh`) to bypass adaptive scaling and lock `C3_FRONTIER` / `xhigh` (`FULL-HIGH/XHIGH LOCKED (asw_xhigh)`).
+4. **Local-First Auto-Detected Hydrogen Routing & Automatic `flash` Fallback (`local_hydrogen_runner.py`):**
+   - At `SessionStart` and `PreInvocation`, `omniroute_guard.py`, `decision_router.py`, and `asw-hook.mjs` probe loopback OpenAI-compatible servers (`http://127.0.0.1:8090/v1`, `11434`, `1234`, `8080`, `8000`, `20128`, plus `ASW_LOCAL_LLM_URLS` DNS-verified loopback/private targets) with zero-payload `GET /v1/models` and resolve model IDs dynamically (never hardcoding model names).
+   - When `LOCAL_HYDROGEN_ACTIVE` is active, dispatch Hydrogen-tier tasks via secret-scrubbed `python .antigravity/scripts/local_hydrogen_runner.py --endpoint "<endpoint>" --model "<model>" --task "<prompt>" --json`.
+   - On `LOCAL_HYDROGEN_FALLBACK`, opt-out (`ASW_LOCAL_HYDROGEN_AUTO=0`), or mid-run `FALLBACK_TO_HYDROGEN` (timeout, connection drop, or HTTP 4xx/5xx), immediately fall back to native `Gemini 4 Hydrogen` (`invoke_subagent(..., Model="flash")`).
 

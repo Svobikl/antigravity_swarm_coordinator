@@ -2,7 +2,7 @@
 
 Complete backup, distribution, and cross-platform setup package (**Apple macOS**, **Windows**, and **Linux**) for the default **Swarm Coordinator**, **Google Research `Harness²` recursive adaptation engine**, **Quad-Model Cross-Family Governance Framework** (`Gemini 4 Carbon High` + `Claude Opus 5.5` + `Gemini 4 Neon High` + `Gemini 4 Hydrogen High`), and **204 Curated Multi-Domain Golden Catalog Skills** for **Google Antigravity** and **Gemini CLI**.
 
-This repository contains the complete coordinator architecture—100% **path-independent** across users and operating systems—including the global configuration entry point prompt, immutable governance rules (Sections 1–32), the `BMAD-METHOD V7` frozen-contract & 5-lens review gates, the `Harness²` self-improving harness engine, native `Claude Opus 5.5` adversarial plan & diff review gates, validation scripts, **all 204 curated multi-domain skills**, the ASW engine plugin (`antigravity-swarm`), and **285 automated verification tests**.
+This repository contains the complete coordinator architecture—100% **path-independent** across users and operating systems—including the global configuration entry point prompt, immutable governance rules (Sections 1–32), the `BMAD-METHOD V7` frozen-contract & 5-lens review gates, the `Harness²` self-improving harness engine, native `Claude Opus 5.5` adversarial plan & diff review gates, validation scripts, **all 204 curated multi-domain skills**, the ASW engine plugin (`antigravity-swarm`), and **307 automated verification tests**.
 
 ---
 
@@ -199,7 +199,8 @@ In real-world software engineering, ~80% of prompts are lightweight actions (doc
   3. `floor_guard_violation` — any diff-scoped `Floor Guard` lint/type suppression or ratchet regression;
   4. `sting_mutation_score<0.75` — AST mutation kill rate drops below `0.75`;
   5. `reviewer_escalate_to_high` — `asw-reviewer-lite` (`Neon Low`) emits `ESCALATE_TO_HIGH`.
-- **Full Repository Test & Mutation Verification (`285` Tests, `STING = 1.0000`):** Verified by **`285` automated tests (`220` subtests) across `26` test suites** (`tests/test_adaptive_effort_routing.py`, `tests/test_decision_router.py`, `tests/test_opus_reviewer.py`, `tests/test_omniroute_integration.py`) with **`1.0000` (`100%`) STING AST mutant kill rate** across all modified Python modules.
+- **Full Repository Test & Mutation Verification (`307` Tests, `STING = 1.0000`):** Verified by **`307` automated tests across `27` test suites** (`tests/test_adaptive_effort_routing.py`, `tests/test_decision_router.py`, `tests/test_opus_reviewer.py`, `tests/test_omniroute_integration.py`, `tests/test_local_hydrogen_routing.py`) with **`1.0000` (`100%`) STING AST mutant kill rate** across all modified Python modules.
+- **Auto-Detected Local LLM Routing for Hydrogen Tier (`local_hydrogen_runner.py`):** At `SessionStart` and `PreInvocation`, `omniroute_guard.py`, `decision_router.py`, and `asw-hook.mjs` probe loopback OpenAI-compatible servers (`http://127.0.0.1:8090/v1`, `11434`, `1234`, `8080`, `8000`, `20128`, plus `ASW_LOCAL_LLM_URLS` DNS-verified targets) with zero-payload `GET /v1/models` and dynamically resolve the active model (`LOCAL_HYDROGEN_ACTIVE`) without hardcoding model names. Hydrogen-tier tasks run through secret-scrubbed `local_hydrogen_runner.py`, falling back automatically to native `Gemini 4 Hydrogen` (`invoke_subagent(..., Model="flash")`) on `LOCAL_HYDROGEN_FALLBACK`, `ASW_LOCAL_HYDROGEN_AUTO=0`, or mid-run `FALLBACK_TO_HYDROGEN`.
 - **Legacy Full-High Escape Hatch (`/asw-xhigh` / `asw_xhigh`, Skill `#204`):** Invoking `/asw-xhigh`, `/asw_xhigh`, `asw_xhigh`, or `--xhigh` bypasses adaptive downscaling (`adaptive_bypassed = true`) and locks full `C3_FRONTIER` (`xhigh`) across planner, executor, and reviewer; setting `ASW_ADAPTIVE_EFFORT_ENABLED=0` disables adaptive routing globally.
 - **Proactive `<= 3.0%` Critical Quota Minimum Guard (`omniroute` + Statusline/Hook Bridge):** `asw-statusline.mjs` writes an atomic, secret-redacted quota snapshot (`~/.gemini/.asw-quota-snapshot.json`) and `asw-hook.mjs` + `omniroute_guard.py` check `remaining_pct <= 3.0%` on **every `PreInvocation` (`invocationNum >= 1`)** *before* Antigravity hits a `0%` (`429 RESOURCE_EXHAUSTED`) turn freeze—prompting the user in **clean English by default** (`"Your quota has reached a critical minimum..."`) or automatically adapting to the user's task language to choose between auto-discovered local LLMs (`Ollama`, `LM Studio`, `llama.cpp`, `vLLM`), a custom local/LAN URL, consented `OmniRoute` (`127.0.0.1:20128/v1`) free models, or saving a zero-external-token checkpoint (`auto_switched = False`).
 
@@ -557,6 +558,7 @@ antigravity_swarm_coordinator/
 │   ├── scripts/                       # Python validation, audit, TokenEconomizer, Laya, and Harness² scripts
 │   │   ├── token_economizer.py        # Zero-LLM EnvFacts, live TurnGuard, EnvelopeTracker & effective_tokens
 │   │   ├── decision_router.py         # Local System 1 Laya router & <40ms loop judge (--mode judge-loop)
+│   │   ├── local_hydrogen_runner.py   # Model-agnostic loopback Hydrogen runner with FALLBACK_TO_HYDROGEN
 │   │   ├── invoke_opus_reviewer.py    # Claude Opus 5.5 Plan & Diff Opposition Review CLI
 │   │   ├── mutation_verifier.py       # Zero-LLM diff-scoped AST mutation gate (score >= 0.75)
 │   │   ├── run_harness_adapt.py       # Harness² recursive adaptation CLI runner
@@ -582,11 +584,12 @@ antigravity_swarm_coordinator/
 │       ├── scripts/                   # ESM/Node.js hook, RTK rewriter, LSP, and status scripts
 │       └── skills/                    # ASW utility skills (asw-plan, asw-loop, asw-harness-adapt, ...)
 │
-├── tests/                             # 285 automated verification tests across 26 suites
+├── tests/                             # 307 automated verification tests across 27 suites
 │   ├── test_token_economizer.py       # EnvFacts lifecycle, TurnGuard, EnvelopeTracker & effective_tokens
 │   ├── test_token_economizer_e2e.py   # Hook channel hygiene & 6-session A/B token benchmark
 │   ├── test_quality_benchmark.py      # SWE-MiniBench-5 oracle, 8-tool isolation, 4-tier & README parity
 │   ├── test_decision_router.py        # System 1 Laya routing & judge-loop latency/accuracy tests
+│   ├── test_local_hydrogen_routing.py # Loopback LLM auto-discovery, runner fallback & hook routing tests
 │   ├── test_harness2_windows.py       # Cross-platform locks, POSIX paths, symlink rejection
 │   ├── test_antigravity_substrate.py  # Immutable governance & 8-skill budget enforcement
 │   ├── test_swarm_adapter.py          # Quad-Model channel routing & git worktree isolation

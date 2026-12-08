@@ -9,5 +9,7 @@
   "compact_question_schema": true,
   "use_local_snapshot_fastload": true,
   "reuse_map_enabled": true,
-  "adaptive_effort_enabled": true
+  "adaptive_effort_enabled": true,
+  "local_hydrogen_auto": true,
+  "local_llm_urls": []
 }

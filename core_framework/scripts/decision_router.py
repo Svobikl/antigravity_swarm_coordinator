@@ -8,6 +8,7 @@ using the local NandhaKishorM/laya engine or zero-latency (< 5ms) calibrated bil
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import platform
@@ -15,6 +16,8 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -31,6 +34,8 @@ DEFAULT_DECISION_CONFIG: dict[str, object] = {
     "compact_question_schema": True,
     "use_local_snapshot_fastload": True,
     "adaptive_effort_enabled": True,
+    "local_hydrogen_auto": True,
+    "local_llm_urls": [],
 }
 
 
@@ -87,6 +92,18 @@ def load_decision_config() -> dict[str, object]:
             cfg["adaptive_effort_enabled"] = False
         elif s in ("1", "true", "yes", "on"):
             cfg["adaptive_effort_enabled"] = True
+
+    hydrogen_env = os.environ.get("ASW_LOCAL_HYDROGEN_AUTO")
+    if hydrogen_env is not None and hydrogen_env.strip():
+        s = hydrogen_env.strip().lower()
+        if s in ("0", "false", "no", "off", "disabled"):
+            cfg["local_hydrogen_auto"] = False
+        elif s in ("1", "true", "yes", "on"):
+            cfg["local_hydrogen_auto"] = True
+
+    urls_env = os.environ.get("ASW_LOCAL_LLM_URLS")
+    if urls_env is not None:
+        cfg["local_llm_urls"] = [u.strip() for u in re.split(r"[,;]+", urls_env) if u.strip()]
 
     return cfg
 
@@ -1858,6 +1875,29 @@ def select_auto_subskills(prompt: str, *, force_action_context: bool = False) ->
     return deduped[:8]
 
 
+_HYDROGEN_BACKEND_CACHE_TTL_SEC = 2.0
+_HYDROGEN_BACKEND_CACHE: dict[str, object] = {}
+_HYDROGEN_BACKEND_CACHE_LOCK = threading.Lock()
+
+
+def _import_omniroute_guard() -> object | None:
+    try:
+        import omniroute_guard
+        return omniroute_guard
+    except ImportError:
+        sibling = Path(__file__).resolve().parent / "omniroute_guard.py"
+        if not sibling.is_file():
+            return None
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("omniroute_guard", str(sibling))
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["omniroute_guard"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+
 class DecisionRouter:
     """System 1 decision router evaluating developer prompts, diffs, and findings."""
 
@@ -1984,7 +2024,71 @@ class DecisionRouter:
             "laya_sdk_installed": sdk_installed,
             "laya_server_reachable": server_reachable,
             "active_backend": backend,
+            "hydrogen_backend": self.resolve_hydrogen_backend(),
         }
+
+    def resolve_hydrogen_backend(self, *, force_refresh: bool = False) -> dict[str, object]:
+        """Resolve active local Hydrogen LLM endpoint or native Gemini 4 Hydrogen fallback with short TTL cache."""
+        if not self.enabled:
+            return {
+                "active": False,
+                "status": "DISABLED",
+                "endpoint": None,
+                "model": None,
+                "models": [],
+                "server": None,
+                "fallback_model": "gemini-4-hydrogen",
+                "fallback_subagent_model": "flash",
+                "reason": "decision_router_disabled",
+                "payload_bytes_sent": 0,
+                "running_servers": [],
+                "rejected_urls": [],
+            }
+
+        raw_urls = self.config.get("local_llm_urls")
+        cfg_urls = (
+            tuple(str(u).strip() for u in raw_urls if str(u).strip())
+            if isinstance(raw_urls, (list, tuple))
+            else ()
+        )
+        og = _import_omniroute_guard()
+        resolve_fn = getattr(og, "resolve_local_hydrogen_target", None) if og is not None else None
+        cache_key: tuple[object, ...] = (
+            os.environ.get("ASW_LOCAL_HYDROGEN_AUTO"),
+            os.environ.get("ASW_LOCAL_LLM_URLS"),
+            bool(self.config.get("local_hydrogen_auto", True)),
+            cfg_urls,
+            id(resolve_fn),
+        )
+        now = time.monotonic()
+        if not force_refresh:
+            with _HYDROGEN_BACKEND_CACHE_LOCK:
+                cached = _HYDROGEN_BACKEND_CACHE.get("entry")
+                if isinstance(cached, tuple) and len(cached) == 3:
+                    cached_key, cached_ts, cached_val = cached
+                    if cached_key == cache_key and (now - cached_ts) < _HYDROGEN_BACKEND_CACHE_TTL_SEC and isinstance(cached_val, dict):
+                        return copy.deepcopy(cached_val)
+
+        if callable(resolve_fn):
+            res = resolve_fn(config=self.config)
+        else:
+            res = {
+                "active": False,
+                "status": "LOCAL_HYDROGEN_FALLBACK",
+                "endpoint": None,
+                "model": None,
+                "models": [],
+                "server": None,
+                "fallback_model": "gemini-4-hydrogen",
+                "fallback_subagent_model": "flash",
+                "reason": "omniroute_guard_unavailable",
+                "payload_bytes_sent": 0,
+                "running_servers": [],
+                "rejected_urls": [],
+            }
+        with _HYDROGEN_BACKEND_CACHE_LOCK:
+            _HYDROGEN_BACKEND_CACHE["entry"] = (cache_key, now, copy.deepcopy(res))
+        return copy.deepcopy(res)
 
     def select_auto_subskills(self, prompt: str, *, force_action_context: bool = False) -> list[str]:
         """Select zero-LLM auto sub-skills (asw-ui-ux, asw-test-gui, asw-debug, asw-refactor, asw-cleanup)."""
@@ -2058,6 +2162,7 @@ class DecisionRouter:
                 "clarification_gate": assess_clarification_need(prompt, enabled=False),
                 "reference_recon": detect_reference_product_intent(prompt, enabled=False),
                 "effort_routing": compute_effort_and_topology(prompt, router_enabled=False),
+                "hydrogen_backend": self.resolve_hydrogen_backend(),
                 "device_info": self.device_info,
             }
 
@@ -3007,6 +3112,7 @@ class DecisionRouter:
             "clarification_gate": clarification_gate,
             "reference_recon": reference_recon,
             "effort_routing": effort_routing,
+            "hydrogen_backend": self.resolve_hydrogen_backend(),
             "opt_tokens": 0.0,
             "device_info": self.device_info,
             "backend": "system1_calibrated_fallback",
@@ -3495,6 +3601,7 @@ def main(argv: list[str] | None = None) -> int:
         out.setdefault("is_consultation", routed.get("is_consultation"))
         out.setdefault("recommended_tier", routed.get("recommended_tier"))
         out.setdefault("backend", routed.get("backend"))
+        out.setdefault("hydrogen_backend", routed.get("hydrogen_backend"))
         out.setdefault("device_info", routed.get("device_info"))
     elif args.mode == "select-skills":
         out = {"selected_skills": router.select_skills(raw_input_text, max_skills=args.max_skills)}

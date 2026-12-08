@@ -14,11 +14,14 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import http.client
+import inspect
 import ipaddress
 import json
 import math
 import os
 import re
+import socket
 import sys
 import tempfile
 import time
@@ -33,6 +36,7 @@ DEFAULT_OMNIROUTE_ENDPOINT = "http://127.0.0.1:20128/v1"
 DEFAULT_CRITICAL_QUOTA_PCT = 3.0
 DEFAULT_QUOTA_SNAPSHOT_MAX_AGE_SECONDS = 1800.0
 DEFAULT_LOCAL_DISCOVERY_TARGETS: tuple[tuple[str, str, str], ...] = (
+    ("strata", "http://127.0.0.1:8090/v1/models", "http://127.0.0.1:8090/v1"),
     ("ollama", "http://127.0.0.1:11434/api/tags", "http://127.0.0.1:11434/v1"),
     ("ollama_openai", "http://127.0.0.1:11434/v1/models", "http://127.0.0.1:11434/v1"),
     ("lmstudio", "http://127.0.0.1:1234/v1/models", "http://127.0.0.1:1234/v1"),
@@ -80,6 +84,14 @@ _EXHAUSTION_PATTERNS: tuple[re.Pattern[str], ...] = (
 _BANNED_DOMAINS: tuple[str, ...] = (
     "omniroute.online",
     "trycloudflare.com",
+)
+_LOCAL_HOSTNAME_SUFFIXES: tuple[str, ...] = (
+    ".localhost",
+    ".local",
+    ".lan",
+    ".home.arpa",
+    ".internal",
+    ".localdomain",
 )
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _URL_CONFIG_KEYS = frozenset({"url", "base_url", "endpoint", "relay_url", "proxy_url", "tunnel", "server_url"})
@@ -576,6 +588,8 @@ def validate_omniroute_endpoint(
 def _models_probe_url(endpoint: str) -> str:
     parsed = urllib.parse.urlsplit(endpoint.strip())
     path = parsed.path.rstrip("/")
+    if path.endswith("/chat/completions"):
+        path = path[: -len("/chat/completions")]
     if not path:
         target_path = "/v1/models"
     elif path.endswith("/v1"):
@@ -605,22 +619,46 @@ def _extract_models_from_json(parsed: Any) -> list[str]:
     return models
 
 
-def _probe_url_zero_payload(probe_url: str, *, timeout: float = 0.35) -> tuple[bool, list[str]]:
-    req = urllib.request.Request(
-        probe_url,
-        data=None,
-        headers={"Accept": "application/json"},
-        method="GET",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            if getattr(resp, "status", 200) != 200:
-                return False, []
-            raw_body = resp.read(262_144).decode("utf-8", errors="replace")
-        parsed = json.loads(raw_body)
-        return True, _extract_models_from_json(parsed)
-    except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError, ValueError):
+def _probe_url_zero_payload(
+    probe_url: str,
+    *,
+    timeout: float = 0.35,
+    host_header: str | None = None,
+) -> tuple[bool, list[str]]:
+    parsed = urllib.parse.urlsplit(probe_url)
+    scheme = (parsed.scheme or "http").lower()
+    host = parsed.hostname or ""
+    if not host:
         return False, []
+    port = parsed.port
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    headers = {"Accept": "application/json"}
+    if host_header:
+        headers["Host"] = host_header
+
+    conn: http.client.HTTPConnection | None = None
+    try:
+        if scheme == "https":
+            conn = http.client.HTTPSConnection(host, port=port, timeout=timeout)
+        else:
+            conn = http.client.HTTPConnection(host, port=port, timeout=timeout)
+        conn.request("GET", path, body=None, headers=headers)
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return False, []
+        raw_body = resp.read(262_144).decode("utf-8", errors="replace")
+        parsed_json = json.loads(raw_body)
+        return True, _extract_models_from_json(parsed_json)
+    except (http.client.HTTPException, OSError, TimeoutError, json.JSONDecodeError, ValueError):
+        return False, []
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except OSError:
+                pass
 
 
 def discover_local_model_endpoints(
@@ -646,7 +684,7 @@ def discover_local_model_endpoints(
             "models": models,
         }
 
-    with ThreadPoolExecutor(max_workers=max(1, min(6, len(validated_targets)))) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, min(8, len(validated_targets)))) as pool:
         servers = list(pool.map(_check_one, validated_targets))
 
     running = [s for s in servers if s["online"]]
@@ -664,8 +702,108 @@ def discover_local_model_endpoints(
     }
 
 
-def _validate_custom_local_endpoint(url: str, *, user_provided: bool) -> dict[str, Any]:
-    """Validate user-provided custom loopback or private RFC1918 LAN endpoint (banning link-local & public internet)."""
+_RFC1918_IPV4_NETWORKS = (
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network(".".join(["192", "168", "0", "0"]) + "/16"),
+)
+_IPV6_ULA_NETWORK = ipaddress.IPv6Network("fc00::/7")
+_IPV4_LIMITED_BROADCAST = ipaddress.IPv4Address("255.255.255.255")
+
+
+def _unwrap_ip_address(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        return ip_obj.ipv4_mapped
+    return ip_obj
+
+
+def _is_forbidden_special_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast or ip_obj.is_reserved:
+        return True
+    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj == _IPV4_LIMITED_BROADCAST:
+        return True
+    if isinstance(ip_obj, ipaddress.IPv6Address) and (ip_obj.sixtofour is not None or ip_obj.teredo is not None):
+        return True
+    return False
+
+
+def _is_strict_private_lan_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    ip_obj = _unwrap_ip_address(ip_obj)
+    if _is_forbidden_special_ip(ip_obj) or ip_obj.is_loopback:
+        return False
+    if isinstance(ip_obj, ipaddress.IPv4Address):
+        return any(ip_obj in net for net in _RFC1918_IPV4_NETWORKS)
+    return ip_obj in _IPV6_ULA_NETWORK
+
+
+def _host_in_etc_hosts(host: str) -> bool:
+    hosts_path = (
+        Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "drivers" / "etc" / "hosts"
+        if os.name == "nt"
+        else Path("/etc/hosts")
+    )
+    try:
+        if not hosts_path.is_file():
+            return False
+        for line in hosts_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            clean = line.split("#", 1)[0].strip()
+            if not clean:
+                continue
+            parts = clean.split()
+            if len(parts) >= 2 and any(alias.lower() == host for alias in parts[1:]):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _is_local_domain_name(host: str) -> bool:
+    if "." not in host:
+        return True
+    if any(host.endswith(suffix) for suffix in _LOCAL_HOSTNAME_SUFFIXES):
+        return True
+    return _host_in_etc_hosts(host)
+
+
+def _resolve_host_ips(
+    host: str,
+    port: int | None,
+    dns_resolver: Any | None = None,
+) -> list[str]:
+    if dns_resolver is not None:
+        try:
+            sig = inspect.signature(dns_resolver)
+            pos_params = [
+                p for p in sig.parameters.values()
+                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+            raw_entries = dns_resolver(host, port) if (len(pos_params) >= 2 and not has_varargs) else dns_resolver(host)
+        except (ValueError, TypeError):
+            raw_entries = dns_resolver(host)
+    else:
+        raw_entries = socket.getaddrinfo(host, port or 0, type=socket.SOCK_STREAM)
+
+    ips: list[str] = []
+    for entry in raw_entries or ():
+        if isinstance(entry, (tuple, list)) and len(entry) >= 5 and isinstance(entry[4], (tuple, list)) and entry[4]:
+            ip_str = str(entry[4][0]).strip()
+        else:
+            ip_str = str(entry).strip()
+        if "%" in ip_str:
+            ip_str = ip_str.split("%", 1)[0]
+        if ip_str and ip_str not in ips:
+            ips.append(ip_str)
+    return ips
+
+
+def _validate_custom_local_endpoint(
+    url: str,
+    *,
+    user_provided: bool,
+    dns_resolver: Any | None = None,
+) -> dict[str, Any]:
+    """Validate user-provided custom loopback, private RFC1918 LAN IP, or DNS-verified local/LAN hostname."""
     if not user_provided:
         raise OmniRouteSecurityError("Custom local endpoint requires explicit user_provided=True.")
     if not isinstance(url, str) or not url.strip():
@@ -697,26 +835,68 @@ def _validate_custom_local_endpoint(url: str, *, user_provided: bool) -> dict[st
     if port is not None and not (1 <= port <= 65535):
         raise OmniRouteSecurityError(f"Out-of-range port {port} in custom local endpoint URL.")
 
+    resolved_ips: list[str] = []
+    host_is_ip_literal = False
     if host in _LOOPBACK_HOSTS:
         is_loopback = True
         is_private_lan = False
+        resolved_ips = [host]
     else:
         try:
-            ip_obj = ipaddress.ip_address(host)
-        except ValueError as exc:
-            raise OmniRouteSecurityError(
-                f"Public or external hostname '{host}' is forbidden; enter localhost or a private LAN IP."
-            ) from exc
-        if ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
-            raise OmniRouteSecurityError(f"Link-local, unspecified, or multicast IP '{host}' is forbidden.")
-        if ip_obj.is_loopback:
-            is_loopback = True
-            is_private_lan = False
-        elif ip_obj.is_private:
-            is_loopback = False
-            is_private_lan = True
+            ip_obj = _unwrap_ip_address(ipaddress.ip_address(host))
+            host_is_ip_literal = True
+        except ValueError:
+            ip_obj = None
+
+        if ip_obj is not None:
+            if _is_forbidden_special_ip(ip_obj):
+                raise OmniRouteSecurityError(f"Reserved, link-local, unspecified, or multicast IP '{host}' is forbidden.")
+            if ip_obj.is_loopback:
+                is_loopback = True
+                is_private_lan = False
+            elif _is_strict_private_lan_ip(ip_obj):
+                is_loopback = False
+                is_private_lan = True
+            else:
+                raise OmniRouteSecurityError(f"Non-RFC1918 or public IP '{host}' is forbidden for local model endpoints.")
+            resolved_ips = [str(ip_obj)]
         else:
-            raise OmniRouteSecurityError(f"Public internet IP '{host}' is forbidden for local model endpoints.")
+            if not _is_local_domain_name(host):
+                raise OmniRouteSecurityError(
+                    f"Public or external hostname '{host}' is forbidden; enter localhost, a private LAN IP, or a local/LAN domain."
+                )
+            try:
+                resolved_ips = _resolve_host_ips(host, port, dns_resolver=dns_resolver)
+            except (OSError, socket.gaierror, ValueError) as exc:
+                raise OmniRouteSecurityError(
+                    f"Local hostname '{host}' failed DNS resolution: {exc}"
+                ) from exc
+            if not resolved_ips:
+                raise OmniRouteSecurityError(
+                    f"Local hostname '{host}' did not resolve to any loopback or private IP."
+                )
+            saw_private = False
+            for ip_str in resolved_ips:
+                try:
+                    resolved_ip = _unwrap_ip_address(ipaddress.ip_address(ip_str))
+                except ValueError as exc:
+                    raise OmniRouteSecurityError(
+                        f"Local hostname '{host}' resolved to invalid address '{ip_str}'."
+                    ) from exc
+                if _is_forbidden_special_ip(resolved_ip):
+                    raise OmniRouteSecurityError(
+                        f"Local hostname '{host}' resolved to forbidden reserved/link-local/unspecified/multicast IP '{ip_str}'."
+                    )
+                if resolved_ip.is_loopback:
+                    continue
+                if _is_strict_private_lan_ip(resolved_ip):
+                    saw_private = True
+                else:
+                    raise OmniRouteSecurityError(
+                        f"Local hostname '{host}' resolved to non-RFC1918 or public IP '{ip_str}', which is forbidden."
+                    )
+            is_loopback = not saw_private
+            is_private_lan = saw_private
 
     return {
         "valid": True,
@@ -726,8 +906,32 @@ def _validate_custom_local_endpoint(url: str, *, user_provided: bool) -> dict[st
         "port": port,
         "loopback": is_loopback,
         "is_private_lan": is_private_lan,
+        "host_is_ip_literal": host_is_ip_literal,
+        "resolved_ips": resolved_ips,
         "user_provided": True,
     }
+
+
+def _build_pinned_probe_request(
+    probe_url: str,
+    validated: dict[str, Any],
+) -> tuple[str, str | None]:
+    """Use validated resolved IP for HTTP hostname probes to prevent DNS rebinding and support injected resolvers."""
+    if validated.get("scheme") != "http":
+        return probe_url, None
+    host = str(validated.get("host") or "")
+    if host in _LOOPBACK_HOSTS or validated.get("host_is_ip_literal"):
+        return probe_url, None
+    resolved_ips = validated.get("resolved_ips") or []
+    if not resolved_ips:
+        return probe_url, None
+    target_ip = str(resolved_ips[0])
+    netloc_ip = f"[{target_ip}]" if ":" in target_ip else target_ip
+    port = validated.get("port")
+    pinned_netloc = f"{netloc_ip}:{port}" if port is not None else netloc_ip
+    parsed = urllib.parse.urlsplit(probe_url)
+    pinned_url = urllib.parse.urlunsplit((parsed.scheme, pinned_netloc, parsed.path, parsed.query, ""))
+    return pinned_url, parsed.netloc
 
 
 def probe_custom_local_endpoint(
@@ -735,9 +939,10 @@ def probe_custom_local_endpoint(
     *,
     user_provided: bool = True,
     timeout: float = 0.5,
+    dns_resolver: Any | None = None,
 ) -> dict[str, Any]:
     """Validate and probe a user-supplied custom local/LAN LLM endpoint with 0 prompt payload."""
-    validated = _validate_custom_local_endpoint(url, user_provided=user_provided)
+    validated = _validate_custom_local_endpoint(url, user_provided=user_provided, dns_resolver=dns_resolver)
     cleaned = str(validated["endpoint"])
     parsed = urllib.parse.urlsplit(cleaned)
     if parsed.path.rstrip("/").endswith("/api/tags"):
@@ -745,7 +950,8 @@ def probe_custom_local_endpoint(
     else:
         probe_url = _models_probe_url(cleaned)
 
-    online, models = _probe_url_zero_payload(probe_url, timeout=timeout)
+    connect_url, host_header = _build_pinned_probe_request(probe_url, validated)
+    online, models = _probe_url_zero_payload(connect_url, timeout=timeout, host_header=host_header)
     return {
         **validated,
         "probe_url": probe_url,
@@ -1333,6 +1539,197 @@ def redact_payload_secrets(text: str) -> str:
     return redacted
 
 
+scrub_secrets_for_external_review = redact_payload_secrets
+
+
+def _load_local_hydrogen_config() -> dict[str, Any]:
+    """Load local_hydrogen_auto and local_llm_urls from layered decision_config.json files."""
+    cfg: dict[str, Any] = {
+        "local_hydrogen_auto": True,
+        "local_llm_urls": [],
+    }
+    candidates = [
+        Path.home() / ".gemini" / ".antigravity" / "decision_config.json",
+        Path.home() / ".gemini" / "decision_config.json",
+        Path(__file__).resolve().parent.parent / "decision_config.json",
+        Path.cwd() / ".antigravity" / "decision_config.json",
+    ]
+    seen: set[Path] = set()
+    for c in candidates:
+        try:
+            resolved = c.resolve()
+        except OSError:
+            resolved = c
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if c.is_file():
+            try:
+                loaded = json.loads(c.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    if "local_hydrogen_auto" in loaded:
+                        cfg["local_hydrogen_auto"] = bool(loaded["local_hydrogen_auto"])
+                    if isinstance(loaded.get("local_llm_urls"), list):
+                        cfg["local_llm_urls"] = [str(u).strip() for u in loaded["local_llm_urls"] if str(u).strip()]
+            except (OSError, json.JSONDecodeError):
+                pass
+    return cfg
+
+
+def _parse_local_llm_urls(raw_value: list[str] | tuple[str, ...] | str | None) -> list[str]:
+    if raw_value is None:
+        return []
+    if isinstance(raw_value, str):
+        parts = re.split(r"[,;]+", raw_value)
+    elif isinstance(raw_value, (list, tuple)):
+        parts = [str(item) for item in raw_value]
+    else:
+        return []
+    return [p.strip() for p in parts if p and p.strip()]
+
+
+def _normalize_openai_base_url(cleaned_url: str) -> str:
+    parsed = urllib.parse.urlsplit(cleaned_url)
+    path = parsed.path.rstrip("/")
+    if not path:
+        norm_path = "/v1"
+    elif path.endswith("/v1/models"):
+        norm_path = path[:-7]
+    elif path.endswith("/api/tags"):
+        norm_path = f"{path[:-9]}/v1" or "/v1"
+    elif path.endswith("/models"):
+        norm_path = path[:-7] or "/v1"
+    else:
+        norm_path = path
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, norm_path, "", ""))
+
+
+def resolve_local_hydrogen_target(
+    *,
+    auto_enabled: bool | None = None,
+    custom_urls: list[str] | tuple[str, ...] | str | None = None,
+    timeout: float = 0.35,
+    targets: tuple[tuple[str, str, str], ...] | None = None,
+    dns_resolver: Any | None = None,
+    config: dict[str, Any] | None = None,
+    strict_urls: bool = False,
+) -> dict[str, Any]:
+    """Resolve active local OpenAI-compatible Hydrogen target or deterministic Gemini 4 Hydrogen fallback."""
+    cfg = _load_local_hydrogen_config() if config is None else dict(config)
+    if auto_enabled is not None:
+        is_auto_enabled = bool(auto_enabled)
+    else:
+        env_auto = os.environ.get("ASW_LOCAL_HYDROGEN_AUTO")
+        if env_auto is not None and env_auto.strip():
+            s = env_auto.strip().lower()
+            is_auto_enabled = s not in ("0", "false", "no", "off", "disabled")
+        else:
+            is_auto_enabled = bool(cfg.get("local_hydrogen_auto", True))
+
+    if not is_auto_enabled:
+        return {
+            "active": False,
+            "status": "LOCAL_HYDROGEN_DISABLED",
+            "endpoint": None,
+            "model": None,
+            "models": [],
+            "server": None,
+            "fallback_model": "gemini-4-hydrogen",
+            "fallback_subagent_model": "flash",
+            "reason": "disabled_by_config",
+            "payload_bytes_sent": 0,
+            "running_servers": [],
+            "rejected_urls": [],
+        }
+
+    ordered_urls: list[str] = []
+    for candidate in (
+        _parse_local_llm_urls(custom_urls)
+        + _parse_local_llm_urls(os.environ.get("ASW_LOCAL_LLM_URLS"))
+        + _parse_local_llm_urls(cfg.get("local_llm_urls"))
+    ):
+        if candidate not in ordered_urls:
+            ordered_urls.append(candidate)
+
+    probe_items: list[tuple[str, str, str, str | None]] = []
+    rejected_urls: list[dict[str, str]] = []
+
+    for idx, raw_url in enumerate(ordered_urls, start=1):
+        try:
+            validated = _validate_custom_local_endpoint(
+                raw_url,
+                user_provided=True,
+                dns_resolver=dns_resolver,
+            )
+        except OmniRouteSecurityError as exc:
+            rejected_urls.append({"url": raw_url, "error": str(exc)})
+            if strict_urls:
+                raise
+            continue
+        cleaned = str(validated["endpoint"])
+        parsed = urllib.parse.urlsplit(cleaned)
+        probe_url = cleaned if parsed.path.rstrip("/").endswith("/api/tags") else _models_probe_url(cleaned)
+        base_url = _normalize_openai_base_url(cleaned)
+        connect_url, host_header = _build_pinned_probe_request(probe_url, validated)
+        probe_items.append((f"custom_{idx}", connect_url, base_url, host_header))
+
+    std_targets = targets if targets is not None else DEFAULT_LOCAL_DISCOVERY_TARGETS
+    for name, probe_url, base_url in std_targets:
+        validate_omniroute_endpoint(probe_url)
+        validate_omniroute_endpoint(base_url)
+        probe_items.append((name, probe_url, base_url, None))
+
+    def _probe_one(item: tuple[str, str, str, str | None]) -> dict[str, Any]:
+        name, connect_url, base_url, host_header = item
+        online, models = _probe_url_zero_payload(connect_url, timeout=timeout, host_header=host_header)
+        return {
+            "name": name,
+            "probe_url": connect_url,
+            "endpoint": base_url,
+            "online": online,
+            "models": models,
+        }
+
+    if probe_items:
+        with ThreadPoolExecutor(max_workers=max(1, min(10, len(probe_items)))) as pool:
+            servers = list(pool.map(_probe_one, probe_items))
+    else:
+        servers = []
+
+    running = [s for s in servers if s["online"]]
+    chosen = next((s for s in running if s.get("models")), None)
+    if chosen is not None:
+        return {
+            "active": True,
+            "status": "LOCAL_HYDROGEN_ACTIVE",
+            "endpoint": chosen["endpoint"],
+            "model": chosen["models"][0],
+            "models": list(chosen["models"]),
+            "server": chosen["name"],
+            "fallback_model": "gemini-4-hydrogen",
+            "fallback_subagent_model": "flash",
+            "reason": "local_server_detected",
+            "payload_bytes_sent": 0,
+            "running_servers": running,
+            "rejected_urls": rejected_urls,
+        }
+
+    return {
+        "active": False,
+        "status": "LOCAL_HYDROGEN_FALLBACK",
+        "endpoint": None,
+        "model": None,
+        "models": [],
+        "server": None,
+        "fallback_model": "gemini-4-hydrogen",
+        "fallback_subagent_model": "flash",
+        "reason": "no_models_loaded" if running else "no_local_server_online",
+        "payload_bytes_sent": 0,
+        "running_servers": running,
+        "rejected_urls": rejected_urls,
+    }
+
+
 def _parse_env_file(env_path: Path) -> dict[str, str]:
     parsed: dict[str, str] = {}
     for raw_line in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -1416,6 +1813,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--consent-prompt", action="store_true", help="Emit 3-way OmniRoute consent prompt.")
     parser.add_argument("--probe", action="store_true", help="Probe local loopback /v1/models with 0 payload bytes.")
     parser.add_argument("--discover-local", action="store_true", help="Auto-discover running local LLM servers on 127.0.0.1 with 0 payload bytes.")
+    parser.add_argument("--resolve-hydrogen", action="store_true", help="Resolve active local Hydrogen LLM target or Gemini 4 Hydrogen fallback.")
     parser.add_argument("--custom-local-url", default=None, help="Validate and probe a user-supplied custom local/LAN LLM endpoint.")
     parser.add_argument("--record-consent", action="store_true", help="Record task-scoped user consent decision.")
     parser.add_argument("--security-check", action="store_true", help="Audit .env/config/endpoint security rules.")
@@ -1453,6 +1851,11 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.discover_local:
             res = discover_local_model_endpoints()
+            print(json.dumps(res, indent=2))
+            return 0
+
+        if args.resolve_hydrogen:
+            res = resolve_local_hydrogen_target()
             print(json.dumps(res, indent=2))
             return 0
 
