@@ -60,6 +60,7 @@ Check:
 - needless abstraction,
 - duplicated logic,
 - oversized modules,
+- `AST-Metrics` diff-scoped ratchet (`CCN <= 15`, `MI >= 40.0`, `LCOM4 <= 3`, `Halstead`, `Coupling/Instability`) on `C2_STANDARD`/`C3_FRONTIER` code diffs via `ast_metrics_bridge.py` / `invoke_opus_reviewer.py --ast-metrics` (skipping `C0_NANO`, `C1_LIGHT`, and non-code diffs),
 - comments and docs quality,
 - generated-looking filler.
 

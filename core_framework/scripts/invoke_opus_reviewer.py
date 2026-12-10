@@ -2764,6 +2764,91 @@ def extract_plan_task_efforts(plan_text_or_path: str | Path) -> list[dict[str, o
     return tasks
 
 
+def _load_ast_metrics_bridge():
+    """Dynamically load sibling ast_metrics_bridge.py module if present."""
+    bridge_path = Path(__file__).resolve().parent / "ast_metrics_bridge.py"
+    if not bridge_path.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("ast_metrics_bridge", bridge_path)
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+
+def _resolve_plan_baseline_revision(plan_content: str) -> str:
+    if not plan_content:
+        return "HEAD"
+    m = re.search(r"^baseline_revision:\s*[\"']?([0-9a-fA-F]{7,40})[\"']?\b", plan_content, re.MULTILINE)
+    return m.group(1) if m else "HEAD"
+
+
+def _format_ast_metrics_violation_msg(v: dict) -> str:
+    return (
+        f"AST_METRICS_RATCHET ({v.get('rule_id', 'AST')}): {v.get('file', '?')}::{v.get('symbol', '?')} "
+        f"{v.get('metric', '?')}={v.get('current_value')} "
+        f"(baseline={v.get('baseline_value')}, threshold={v.get('threshold')})."
+    )
+
+
+def _build_ast_metrics_report_lines(res: dict) -> list[str]:
+    if res.get("skipped"):
+        return []
+    status = "PASS" if res.get("passed") else "FAIL"
+    lines = [
+        "## AST-Metrics",
+        "",
+        (
+            f"- **Status**: {status} (backend=`{res.get('backend')}`, "
+            f"profile=`{res.get('profile')}`, baseline=`{res.get('baseline_revision')}`, "
+            f"exempted=`{res.get('ratchet_exempted_count', 0)}`)"
+        ),
+    ]
+    toon_sum = res.get("toon_summary")
+    if toon_sum:
+        lines.extend(["", "```text", str(toon_sum), "```"])
+    for v in res.get("violations", []):
+        lines.append(f"- **[CRITICAL]**: {_format_ast_metrics_violation_msg(v)}")
+    lines.append("")
+    return lines
+
+
+def _run_ast_metrics_review_gate(
+    *,
+    diff_content: str,
+    eff_workdir: Path,
+    plan_content: str,
+    initial_profile: str,
+    force_ast_metrics: bool,
+    findings: list[dict],
+    baseline_revision: str | None = None,
+) -> list[str]:
+    bridge = _load_ast_metrics_bridge()
+    if bridge is None:
+        return []
+    touched = _extract_diff_touched_files(diff_content)
+    base_rev = baseline_revision or _resolve_plan_baseline_revision(plan_content)
+    res = bridge.audit_ast_metrics_ratchet(
+        touched,
+        workdir=eff_workdir,
+        baseline_revision=base_rev,
+        profile=initial_profile,
+        force=force_ast_metrics,
+    )
+    if not res.get("passed", True):
+        for v in res.get("violations", []):
+            findings.append({
+                "vector": "4. Downstream & Blast-Radius Safety",
+                "level": "CRITICAL",
+                "message": _format_ast_metrics_violation_msg(v),
+            })
+    return _build_ast_metrics_report_lines(res)
+
+
 def audit_diff(
     plan_path: Path | None,
     diff_path: Path | None,
@@ -2777,6 +2862,8 @@ def audit_diff(
     initial_profile: str | None = None,
     test_failure_strikes: int = 0,
     reviewer_output: str = "",
+    force_ast_metrics: bool = False,
+    baseline_revision: str | None = None,
 ) -> tuple[str, list[dict], str]:
     """Audit code diff and evidence across the 4 opposition-reviewer attack vectors and Anti-Shortcut tripwires."""
     findings = []
@@ -3365,6 +3452,15 @@ def audit_diff(
         reviewer_output=reviewer_output,
     )
     plan_task_efforts = extract_plan_task_efforts(plan_content) if plan_content else []
+    ast_metrics_lines = _run_ast_metrics_review_gate(
+        diff_content=diff_content,
+        eff_workdir=eff_workdir,
+        plan_content=plan_content,
+        initial_profile=cascade_telemetry.get("target_profile", eff_initial_profile),
+        force_ast_metrics=force_ast_metrics,
+        findings=findings,
+        baseline_revision=baseline_revision,
+    )
 
     critical_or_high = [f for f in findings if f["level"] in ("CRITICAL", "HIGH")]
     verdict = "ASW REJECTED" if critical_or_high else "ASW APPROVED"
@@ -3425,7 +3521,62 @@ def audit_diff(
                 review_text.append(f"- **[{af['level']}]**: {af['message']}")
         review_text.append("")
 
+    review_text.extend(ast_metrics_lines)
     return verdict, findings, "\n".join(review_text)
+
+
+def _resolve_ast_cli_files(args: argparse.Namespace) -> list[str]:
+    if args.files:
+        return [f.strip() for f in re.split(r"[,;]+", args.files) if f.strip()]
+    if args.diff and args.diff.exists():
+        return _extract_diff_touched_files(read_text_resilient(args.diff))
+    return []
+
+
+def _run_ast_metrics_cli(args: argparse.Namespace, workdir: Path) -> int:
+    bridge = _load_ast_metrics_bridge()
+    if bridge is None:
+        sys.stderr.write("Error: ast_metrics_bridge.py not found alongside invoke_opus_reviewer.py.\n")
+        return 2
+    file_list = _resolve_ast_cli_files(args)
+    res = bridge.audit_ast_metrics_ratchet(
+        file_list,
+        workdir=workdir,
+        baseline_revision=args.baseline_revision or "HEAD",
+        profile=args.initial_profile,
+        force=True,
+    )
+    as_json = args.json or (args.output is not None and args.output.suffix.lower() == ".json")
+    rendered = (
+        json.dumps(res, ensure_ascii=False, indent=2) + "\n"
+        if as_json
+        else (res.get("toon_summary") or f"status=skipped reason={res.get('reason')}") + "\n"
+    )
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered, encoding="utf-8", newline="\n")
+    sys.stdout.write(rendered)
+    return 0 if res.get("passed", False) else 1
+
+
+def _dispatch_utility_cli(args: argparse.Namespace, workdir: Path, repo_root: Path) -> int | None:
+    if args.clean_scratch:
+        return clean_scratch_directory(args.clean_scratch)
+    if args.scan_public_repo:
+        return scan_public_repo_privacy(args.scan_public_repo, args.forbid_terms)
+    if args.preflight:
+        runtime_info = discover_antigravity_runtime(repo_root)
+        out = {
+            "status": "ready" if (runtime_info["language_server_found"] or runtime_info["agy_found"]) else "runtime_missing",
+            "antigravity_runtime": runtime_info,
+        }
+        sys.stdout.write(json.dumps(out, indent=2) + "\n")
+        return 0 if out["status"] == "ready" else 1
+    if args.sync_agents:
+        return sync_agents(repo_root)
+    if args.ast_metrics and not args.mode:
+        return _run_ast_metrics_cli(args, workdir)
+    return None
 
 
 def main():
@@ -3449,6 +3600,8 @@ def main():
     parser.add_argument("--mutation-threshold", type=float, default=0.75, help="Minimum mutation kill score required by --verify-mutations (default: 0.75)")
     parser.add_argument("--mutation-tests", type=str, default=None, help="Comma-separated pytest target paths for --verify-mutations")
     parser.add_argument("--floor-guard", action="store_true", help="Audit diff for suppressions, test skips/deletions, assertion drops, and loosened constraints")
+    parser.add_argument("--ast-metrics", action="store_true", help="Run AST-Metrics diff-scoped complexity/cohesion/MI ratchet check")
+    parser.add_argument("--baseline-revision", type=str, default=None, help="Git baseline revision for AST-Metrics ratchet comparison")
     parser.add_argument("--review-history", type=Path, default=None, help="Path to JSON review cycle history for doubt-theater detection")
     parser.add_argument("--evaluate-cascade", action="store_true", help="Evaluate 5-trigger Safety Cascade escalation to C3_FRONTIER")
     parser.add_argument("--text", type=str, default="", help="Prompt text for --evaluate-cascade")
@@ -3475,23 +3628,9 @@ def main():
     repo_root = Path(__file__).resolve().parent.parent.parent
     workdir = args.workdir.resolve() if args.workdir else Path.cwd()
 
-    if args.clean_scratch:
-        return clean_scratch_directory(args.clean_scratch)
-
-    if args.scan_public_repo:
-        return scan_public_repo_privacy(args.scan_public_repo, args.forbid_terms)
-
-    if args.preflight:
-        runtime_info = discover_antigravity_runtime(repo_root)
-        out = {
-            "status": "ready" if (runtime_info["language_server_found"] or runtime_info["agy_found"]) else "runtime_missing",
-            "antigravity_runtime": runtime_info,
-        }
-        sys.stdout.write(json.dumps(out, indent=2) + "\n")
-        return 0 if out["status"] == "ready" else 1
-
-    if args.sync_agents:
-        return sync_agents(repo_root)
+    utility_rc = _dispatch_utility_cli(args, workdir, repo_root)
+    if utility_rc is not None:
+        return utility_rc
 
     if args.evaluate_cascade:
         files_list = (
@@ -3676,6 +3815,8 @@ def main():
             mutation_threshold=args.mutation_threshold,
             mutation_tests=mut_tests,
             initial_profile=args.initial_profile,
+            force_ast_metrics=args.ast_metrics,
+            baseline_revision=args.baseline_revision,
         )
         out_path = args.output or (workdir / ".asw" / "reviews" / "diff-review-latest.md")
         out_path.parent.mkdir(parents=True, exist_ok=True)

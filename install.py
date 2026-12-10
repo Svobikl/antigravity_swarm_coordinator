@@ -29,6 +29,7 @@ import tarfile
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
+from typing import Callable
 from xml.sax.saxutils import escape as _xml_escape
 
 
@@ -542,6 +543,174 @@ def ensure_rea_installed(
         return {"installed": False, "version": None, "path": None, "isolated_node": False}
 
 
+AST_METRICS_VERSION = "v0.44.0"
+AST_METRICS_SHA256: dict[str, str] = {
+    "Windows_x86_64.exe": "0e9abc1a24a4548a0ff8504951717243990da16816efc902fe6b96fe453cacdd",
+    "Darwin_arm64": "ae7dcf246928c1995c584b920c2fbee4048455f44fa17701369fbdfdcb1adb72",
+    "Darwin_x86_64": "bc7e5a46d1abc9cdba34fdd309404f3905baba9cbd5ee1a249359bf2d327e6",
+    "Linux_arm64": "e90b26be012daa743956e47094a87b2145e23a3004c1737f8d71d317c8e2e6d1",
+    "Linux_x86_64": "b1f412033425385fd4496910882d51de4192686840bda379b63be95180e2e401",
+}
+
+
+def _resolve_ast_metrics_asset(sys_name: str, machine: str) -> tuple[str | None, str]:
+    arch = machine.lower()
+    if sys_name == "Windows":
+        return ("Windows_x86_64.exe" if arch in ("amd64", "x86_64", "x64") else None), "ast-metrics.exe"
+    if sys_name == "Darwin":
+        return ("Darwin_arm64" if arch in ("arm64", "aarch64") else "Darwin_x86_64"), "ast-metrics"
+    if sys_name == "Linux":
+        return ("Linux_arm64" if arch in ("arm64", "aarch64") else "Linux_x86_64"), "ast-metrics"
+    return None, "ast-metrics"
+
+
+def _sha256_file_matches(path: Path, expected_sha256: str) -> bool:
+    if not path.is_file():
+        return False
+    return hashlib.sha256(path.read_bytes()).hexdigest().lower() == expected_sha256.lower()
+
+
+def _download_url_bytes(url: str) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "antigravity-swarm-installer"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read()
+
+
+def _write_verified_ast_binary(dest_bin: Path, raw_bytes: bytes, *, is_win: bool) -> None:
+    dest_bin.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest_bin.with_name(f"{dest_bin.name}.tmp")
+    tmp_path.write_bytes(raw_bytes)
+    if not is_win:
+        os.chmod(tmp_path, 0o755)
+    os.replace(tmp_path, dest_bin)
+
+
+def _try_reuse_host_ast_binary(
+    active_home: Path,
+    dest_bin: Path,
+    bin_name: str,
+    expected_sha256: str,
+    sys_name: str,
+) -> bool:
+    if sys_name != platform.system() or active_home.resolve() == Path.home().resolve():
+        return False
+    host_bin = Path.home() / ".local" / "bin" / bin_name
+    if not _sha256_file_matches(host_bin, expected_sha256):
+        return False
+    _write_verified_ast_binary(dest_bin, host_bin.read_bytes(), is_win=(sys_name == "Windows"))
+    return True
+
+
+def _ast_metrics_result(
+    installed: bool,
+    path: Path | None,
+    sha256_verified: bool,
+    error: str | None = None,
+) -> dict[str, object]:
+    return {
+        "installed": installed,
+        "version": AST_METRICS_VERSION if installed else None,
+        "path": str(path) if path is not None else None,
+        "sha256_verified": sha256_verified,
+        "error": error,
+    }
+
+
+def _resolve_cached_ast_binary(
+    active_home: Path,
+    dest_bin: Path,
+    bin_name: str,
+    expected_sha: str,
+    sys_name: str,
+) -> dict[str, object] | None:
+    if _sha256_file_matches(dest_bin, expected_sha):
+        return _ast_metrics_result(True, dest_bin, True)
+    if _try_reuse_host_ast_binary(active_home, dest_bin, bin_name, expected_sha, sys_name):
+        return _ast_metrics_result(True, dest_bin, True)
+    return None
+
+
+def _download_and_verify_ast_binary(
+    url: str,
+    expected_sha: str,
+    dest_bin: Path,
+    *,
+    is_win: bool,
+    downloader: Callable[[str], bytes] | None,
+) -> dict[str, object]:
+    try:
+        raw_bytes = (downloader or _download_url_bytes)(url)
+    except Exception as exc:
+        return _ast_metrics_result(False, None, False, str(exc))
+    if hashlib.sha256(raw_bytes).hexdigest().lower() != expected_sha.lower():
+        return _ast_metrics_result(False, None, False, "sha256_mismatch")
+    _write_verified_ast_binary(dest_bin, raw_bytes, is_win=is_win)
+    return _ast_metrics_result(True, dest_bin, True)
+
+
+def ensure_ast_metrics_installed(
+    *,
+    home_dir: Path | None = None,
+    attempt_install: bool = True,
+    downloader: Callable[[str], bytes] | None = None,
+    system_name: str | None = None,
+    machine_name: str | None = None,
+) -> dict[str, object]:
+    """Download or reuse a SHA-256-verified ast-metrics v0.44.0 binary in ~/.local/bin."""
+    active_home = home_dir if home_dir is not None else Path.home()
+    sys_name = system_name or platform.system()
+    asset_key, bin_name = _resolve_ast_metrics_asset(sys_name, machine_name or platform.machine())
+    expected_sha = AST_METRICS_SHA256.get(asset_key or "")
+    if not asset_key or not expected_sha:
+        return _ast_metrics_result(False, None, False, "unsupported_platform")
+
+    dest_bin = active_home / ".local" / "bin" / bin_name
+    if downloader is None:
+        cached = _resolve_cached_ast_binary(active_home, dest_bin, bin_name, expected_sha, sys_name)
+        if cached is not None:
+            return cached
+    if not attempt_install:
+        return _ast_metrics_result(False, None, False)
+
+    url = f"https://github.com/ast-metrics/ast-metrics/releases/download/{AST_METRICS_VERSION}/ast-metrics_{asset_key}"
+    return _download_and_verify_ast_binary(
+        url, expected_sha, dest_bin, is_win=(sys_name == "Windows"), downloader=downloader
+    )
+
+
+def _deploy_script_mirror(repo_root: Path, gemini_dir: Path, script_name: str) -> bool:
+    dest = gemini_dir / "scripts" / script_name
+    ag_dest = gemini_dir / ".antigravity" / "scripts" / script_name
+    src = repo_root / ".antigravity" / "scripts" / script_name
+    if not src.is_file():
+        src = repo_root / "core_framework" / "scripts" / script_name
+    if src.is_file():
+        for target in (dest, ag_dest):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, target)
+        return True
+    return dest.is_file()
+
+
+def _provision_ast_metrics(*, repo_root: Path, home_dir: Path, skip_ast_metrics: bool) -> dict[str, object]:
+    bridge_ok = _deploy_script_mirror(repo_root, home_dir / ".gemini", "ast_metrics_bridge.py")
+    if skip_ast_metrics:
+        return {
+            "ast_metrics_bridge_installed": bridge_ok,
+            "ast_metrics_installed": False,
+            "ast_metrics_version": None,
+            "ast_metrics_sha256_verified": False,
+        }
+    attempt_dl = not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    status = ensure_ast_metrics_installed(home_dir=home_dir, attempt_install=attempt_dl)
+    return {
+        "ast_metrics_bridge_installed": bridge_ok,
+        "ast_metrics_installed": bool(status.get("installed")),
+        "ast_metrics_version": status.get("version"),
+        "ast_metrics_sha256_verified": bool(status.get("sha256_verified")),
+    }
+
+
 _LAYA_SITECUSTOMIZE_PY = '''"""Compatibility shim for torch 2.2.x on Python 3.12+ (e.g., Intel macOS x86_64)."""
 import sys
 
@@ -900,6 +1069,7 @@ def run_install(
     skip_rtk: bool = False,
     skip_chub: bool = False,
     skip_rea: bool = False,
+    skip_ast_metrics: bool = False,
     install_laya: bool = False,
     disable_decision_model: bool = False,
 ) -> dict[str, object]:
@@ -930,6 +1100,10 @@ def run_install(
         "rea_installed": False,
         "rea_version": None,
         "rea_isolated_node": False,
+        "ast_metrics_bridge_installed": False,
+        "ast_metrics_installed": False,
+        "ast_metrics_version": None,
+        "ast_metrics_sha256_verified": False,
         "decision_router_installed": False,
         "decision_router_device": None,
         "decision_model_enabled": not disable_decision_model,
@@ -1190,6 +1364,15 @@ def run_install(
     summary["rea_version"] = rea_status.get("version")
     summary["rea_isolated_node"] = bool(rea_status.get("isolated_node"))
 
+    # 6D. AST-Metrics CLI (v0.44.0 SHA-256 verified) & Bridge Provisioning
+    summary.update(
+        _provision_ast_metrics(
+            repo_root=repo_root,
+            home_dir=home_dir,
+            skip_ast_metrics=skip_ast_metrics,
+        )
+    )
+
     # 7. System 1 Decision Router & Laya Status (preserve existing tuned keys)
     laya_status = ensure_laya_installed(
         home_dir=home_dir,
@@ -1317,6 +1500,7 @@ def main() -> int:
     parser.add_argument("--skip-rtk", action="store_true", help="Skip discovering or installing the rtk CLI binary")
     parser.add_argument("--skip-chub", action="store_true", help="Skip discovering or installing the @aisuite/chub CLI")
     parser.add_argument("--skip-rea", action="store_true", help="Skip installing the rea-agents CLI and isolated Node 24.x runtime")
+    parser.add_argument("--skip-ast-metrics", action="store_true", help="Skip downloading the SHA-256 verified ast-metrics CLI binary")
     parser.add_argument("--install-laya", action="store_true", help="Install NandhaKishorM/laya package for neural System 1 routing")
     parser.add_argument(
         "--disable-decision-model",
@@ -1342,6 +1526,7 @@ def main() -> int:
         skip_rtk=args.skip_rtk,
         skip_chub=args.skip_chub,
         skip_rea=args.skip_rea,
+        skip_ast_metrics=args.skip_ast_metrics,
         install_laya=args.install_laya,
         disable_decision_model=args.disable_decision_model,
     )

@@ -16,6 +16,7 @@ First inspect requirements and the diff without reading the developer's self-jus
 - minimal/focused diff;
 - no accidental duplication;
 - clear names and understandable control flow;
+- diff-scoped `AST-Metrics` ratchet compliance on `C2_STANDARD`/`C3_FRONTIER` code diffs (`CCN <= 15`, `MI >= 40.0`, `LCOM4 <= 3`, `Halstead`, `Coupling/Instability` via `ast_metrics_bridge.py` / `invoke_opus_reviewer.py --ast-metrics`, skipping `C0_NANO`/`C1_LIGHT`);
 - errors and cleanup handled;
 - resource/lifecycle behavior safe;
 - compatibility considered;

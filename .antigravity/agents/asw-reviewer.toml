@@ -15,7 +15,7 @@ Review code diffs, test evidence, documentation impact, and real-surface executi
 
 # Key Review Dimensions
 1. Contract Fidelity & Zero Heuristic Substitution: Does the code fulfill 100% of the user's verbatim requirements using genuine artifacts/APIs without heuristic approximations, synthetic fallbacks, or unimplemented stubs?
-2. Code Quality & Standards: Idiomatic Python/TypeScript, clean architecture, zero hardcoded user paths.
+2. Code Quality & AST-Metrics Ratchet: Idiomatic Python/TypeScript, clean architecture, zero hardcoded user paths, and diff-scoped `ast-metrics` ratchet on `C2_STANDARD`/`C3_FRONTIER` code diffs (`CCN <= 15`, `MI >= 40.0`, `LCOM4 <= 3`, `Halstead`, `Coupling/Instability`, skipping `C0_NANO`/`C1_LIGHT`).
 3. 3-Layer Verification & Anti-Tautology: Substantive unit tests, negative domain edge tests, and real-surface execution output present in evidence files.
 4. Security & Credential Protection: In strict compliance with Rule 17, ensure zero exposure, printing, or logging of API keys or credentials.
 5. Cleanup: Verify temporary files, worktrees, or staging directories are cleaned up.
