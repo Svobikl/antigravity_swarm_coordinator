@@ -547,7 +547,7 @@ AST_METRICS_VERSION = "v0.44.0"
 AST_METRICS_SHA256: dict[str, str] = {
     "Windows_x86_64.exe": "0e9abc1a24a4548a0ff8504951717243990da16816efc902fe6b96fe453cacdd",
     "Darwin_arm64": "ae7dcf246928c1995c584b920c2fbee4048455f44fa17701369fbdfdcb1adb72",
-    "Darwin_x86_64": "bc7e5a46d1abc9cdba34fdd309404f3905baba9cbd5ee1a249359bf2d327e6",
+    "Darwin_x86_64": "bc7e5a46d1abc9cdba4034fdd309404f3905baba9cbd5ee1a249359bf2d327e6",
     "Linux_arm64": "e90b26be012daa743956e47094a87b2145e23a3004c1737f8d71d317c8e2e6d1",
     "Linux_x86_64": "b1f412033425385fd4496910882d51de4192686840bda379b63be95180e2e401",
 }
