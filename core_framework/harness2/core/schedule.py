@@ -32,7 +32,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 from . import library as library_store
 from . import recursion, runmark, selection
@@ -530,6 +530,8 @@ def _run_one_mode(
     surface,
     pool_policy: str,
     res: TaskResult,
+    sim_store: Any | None = None,
+    active_model_id: str = "",
 ) -> None:
     """Run one recursion mode over the shared bases, select a final, and record it on `res`."""
     work_dir = n.task_dir(runs_root, task_id)
@@ -545,6 +547,8 @@ def _run_one_mode(
         run_id_of=lambda lbl, _n=n: _n.run_id(task_id, lbl),
         base_tree=base_tree,
         library_dir=lib_dir,
+        sim_store=sim_store,
+        active_model_id=active_model_id,
     )
     res.modes[mode] = r.to_dict()
     candidates = selection.selection_pool(mode, k, r.rollouts, base)
@@ -614,6 +618,8 @@ def run_task(
     libraries: dict[str, library_store.Library] | None = None,
     selector_prop: Proposer | None = None,
     pool_policy: str = "finals",
+    sim_store: Any | None = None,
+    active_model_id: str = "",
 ) -> TaskResult:
     """k shared reference executions -> every mode -> blind selection per mode -> summary.json.
 
@@ -687,6 +693,8 @@ def run_task(
                 surface=surface,
                 pool_policy=pool_policy,
                 res=res,
+                sim_store=sim_store,
+                active_model_id=active_model_id,
             )
         except Exception as exc:
             res.modes[mode] = {
@@ -717,6 +725,8 @@ def run_domain(
     tag: str = "",
     selector_prop: Proposer | None = None,
     pool_policy: str = "finals",
+    sim_store: Any | None = None,
+    active_model_id: str = "",
 ) -> dict:
     """Every task in one domain, in `stream_order()` order, threading the library forward."""
     surface = adapter.substrate.surface()
@@ -749,6 +759,8 @@ def run_domain(
                 libraries=libs,
                 selector_prop=selector_prop,
                 pool_policy=pool_policy,
+                sim_store=sim_store,
+                active_model_id=active_model_id,
             )
             if r.status in ("ok", "skipped"):
                 out["done"] += 1
@@ -831,6 +843,8 @@ def run_sweep(
     pool_policy: str = "finals",
     max_tasks: int | None = None,
     only_tasks: Sequence[str] = (),
+    sim_store: Any | None = None,
+    active_model_id: str = "",
 ) -> dict:
     """Run domains concurrently, preserving task order after stream filters are applied."""
     ordered_tasks = task_stream(
@@ -862,6 +876,8 @@ def run_sweep(
                 tag=tag,
                 selector_prop=selector,
                 pool_policy=pool_policy,
+                sim_store=sim_store,
+                active_model_id=active_model_id,
             ): d
             for d in order
         }

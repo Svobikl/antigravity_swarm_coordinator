@@ -2,7 +2,7 @@
 
 Complete backup, distribution, and cross-platform setup package (**Apple macOS**, **Windows**, and **Linux**) for the default **Swarm Coordinator**, **Google Research `Harness²` recursive adaptation engine**, **Quad-Model Cross-Family Governance Framework** (`Gemini 4 Carbon High` + `Claude Opus 5.5` + `Gemini 4 Neon High` + `Gemini 4 Hydrogen High`), and **204 Curated Multi-Domain Golden Catalog Skills** for **Google Antigravity** and **Gemini CLI**.
 
-This repository contains the complete coordinator architecture—100% **path-independent** across users and operating systems—including the global configuration entry point prompt, immutable governance rules (Sections 1–32), the `BMAD-METHOD V7` frozen-contract & 5-lens review gates, the `Harness²` self-improving harness engine, native `Claude Opus 5.5` adversarial plan & diff review gates, validation scripts, **all 204 curated multi-domain skills**, the ASW engine plugin (`antigravity-swarm`), and **327 automated verification tests**.
+This repository contains the complete coordinator architecture—100% **path-independent** across users and operating systems—including the global configuration entry point prompt, immutable governance rules (Sections 1–32), the `BMAD-METHOD V7` frozen-contract & 5-lens review gates, the `Harness²` self-improving harness engine, native `Claude Opus 5.5` adversarial plan & diff review gates, validation scripts, **all 204 curated multi-domain skills**, the ASW engine plugin (`antigravity-swarm`), and **341 automated verification tests**.
 
 ---
 
@@ -199,7 +199,7 @@ In real-world software engineering, ~80% of prompts are lightweight actions (doc
   3. `floor_guard_violation` — any diff-scoped `Floor Guard` lint/type suppression or ratchet regression;
   4. `sting_mutation_score<0.75` — AST mutation kill rate drops below `0.75`;
   5. `reviewer_escalate_to_high` — `asw-reviewer-lite` (`Neon Low`) emits `ESCALATE_TO_HIGH`.
-- **Full Repository Test & Mutation Verification (`327` Tests, `STING = 1.0000`):** Verified by **`327` automated tests across `28` test suites** (`tests/test_adaptive_effort_routing.py`, `tests/test_decision_router.py`, `tests/test_opus_reviewer.py`, `tests/test_ast_metrics_integration.py`, `tests/test_omniroute_integration.py`, `tests/test_local_hydrogen_routing.py`) with **`1.0000` (`100%`) STING AST mutant kill rate** across all modified Python modules.
+- **Full Repository Test & Mutation Verification (`341` Tests, `STING >= 0.75`):** Verified by **`341` automated tests across `29` test suites** (`tests/test_adaptive_effort_routing.py`, `tests/test_decision_router.py`, `tests/test_opus_reviewer.py`, `tests/test_ast_metrics_integration.py`, `tests/test_omniroute_integration.py`, `tests/test_local_hydrogen_routing.py`, `tests/test_continual_rsi_sim.py`) with **`1.0000` (`100%`) STING** on adaptive-effort modules and **`0.7500` (`9/12` on `.antigravity` & `core_framework` `sim.py` + `9/12` on changed `.antigravity` `CRSI` modules)**.
 - **Auto-Detected Local LLM Routing for Hydrogen Tier (`local_hydrogen_runner.py`):** At `SessionStart` and `PreInvocation`, `omniroute_guard.py`, `decision_router.py`, and `asw-hook.mjs` probe loopback OpenAI-compatible servers (`http://127.0.0.1:8090/v1`, `11434`, `1234`, `8080`, `8000`, `20128`, plus `ASW_LOCAL_LLM_URLS` DNS-verified targets) with zero-payload `GET /v1/models` and dynamically resolve the active model (`LOCAL_HYDROGEN_ACTIVE`) without hardcoding model names. Hydrogen-tier tasks run through secret-scrubbed `local_hydrogen_runner.py`, falling back automatically to native `Gemini 4 Hydrogen` (`invoke_subagent(..., Model="flash")`) on `LOCAL_HYDROGEN_FALLBACK`, `ASW_LOCAL_HYDROGEN_AUTO=0`, or mid-run `FALLBACK_TO_HYDROGEN`.
 - **Legacy Full-High Escape Hatch (`/asw-xhigh` / `asw_xhigh`, Skill `#204`):** Invoking `/asw-xhigh`, `/asw_xhigh`, `asw_xhigh`, or `--xhigh` bypasses adaptive downscaling (`adaptive_bypassed = true`) and locks full `C3_FRONTIER` (`xhigh`) across planner, executor, and reviewer; setting `ASW_ADAPTIVE_EFFORT_ENABLED=0` disables adaptive routing globally.
 - **Proactive `<= 3.0%` Critical Quota Minimum Guard (`omniroute` + Statusline/Hook Bridge):** `asw-statusline.mjs` writes an atomic, secret-redacted quota snapshot (`~/.gemini/.asw-quota-snapshot.json`) and `asw-hook.mjs` + `omniroute_guard.py` check `remaining_pct <= 3.0%` on **every `PreInvocation` (`invocationNum >= 1`)** *before* Antigravity hits a `0%` (`429 RESOURCE_EXHAUSTED`) turn freeze—prompting the user in **clean English by default** (`"Your quota has reached a critical minimum..."`) or automatically adapting to the user's task language to choose between auto-discovered local LLMs (`Ollama`, `LM Studio`, `llama.cpp`, `vLLM`), a custom local/LAN URL, consented `OmniRoute` (`127.0.0.1:20128/v1`) free models, or saving a zero-external-token checkpoint (`auto_switched = False`).
@@ -389,6 +389,20 @@ To guarantee that recursive self-improvement can **never** weaken safety rules, 
 | `GLOBAL_DEVELOPMENT_RULES.md`, `GEMINI.md`, `AGENTS.md` | Core Coordinator & Safety Rules | **IMMUTABLE (Strictly Rejected + Symlink-Blocked)** |
 | `PROGRAM_INVARIANTS.json`, `METRIC_REGISTRY.json`, `SOURCE_PLAN.md` | Mode 5 Semantic & Evaluation Registries | **IMMUTABLE (Strictly Rejected + SHA-256 Protected)** |
 
+### Continual RSI (`CRSI`), Budgeted `TOON-SIM` & Paired 4-Arm Benchmark
+
+Harness² and `memory_manager.py` extend recursive self-improvement across sweeps and models (`opt_tokens = 0.0`):
+- **Root-Cause Self-Improvement Memory (`SIMStore`, `harness2/core/sim.py`):** Groups accepted AND rejected adaptations by canonical root-cause (`aliases`), tracking `predicted` vs `fixed`/`missed` outcomes across `--carry-sim-from` sweeps so failed dead-end mutations are never repeated.
+- **`BM25 + TOON` Budgeted Retrieval (`<= 1,200` tokens):** Projects top-$K$ relevant `SIM` entries into `context/sim/SIM_VIEW.toon` exclusively for `Proposer`/`Selector` turns (`0` idle `/asw` overhead), reducing a `59`-problem raw `SIM` JSON archive from **`13,586` tokens ➔ `403` TOON tokens (`-97.03%`)**.
+- **`structural_invariant` vs `policy_coupled` Guard & `RRSI` Pruner:** Transfers `structural_invariant` gates across models while flagging cross-model `policy_coupled` entries (`needs_recalibration=True`) on model switches (`claude-opus-5-5 ➔ gemini-4-hydrogen-low / local`), rejects zero-gain prompt/CCN bloat via `evaluate_rrsi_simplicity_gate()`, and merges Obsidian Vault lessons in place via `ACE` root-cause delta curation (`< 10 KB` recall).
+
+| CRSI Benchmark Arm (`docs/crsi-sim-benchmark.json`) | Cross-Domain (`billing ➔ telemetry`) | Cross-Model (`Opus ➔ Hydrogen/Local`) | Mean Pass Rate | Key Mechanism |
+| :--- | :---: | :---: | :---: | :--- |
+| **`cold_start`** | `6/10` (`60.0%`) | `7/10` (`70.0%`) | `65.0%` | Repeats dead-end retry mutation (`1`), misses structural gates |
+| **`harness_only_transfer`** | `6/10` (`60.0%`) | `4/10` (`40.0%`) | `50.0%` | **Negative transfer (`-30.0 pp`)** from uncalibrated Opus XML rule |
+| **`problem_only_memory`** | `7/10` (`70.0%`) | `4/10` (`40.0%`) | `55.0%` | Lacks structural harness scripts & policy-coupled recalibration |
+| **`full_budgeted_toon_sim`** | **`10/10` (`100.0%`)** | **`10/10` (`100.0%`)** | **`100.0%`** | `0` repeated rejections, `RRSI` bloat blocked, `TOON=403` tok (`-97.03%`) |
+
 ### Key CLI Commands for Harness² & Claude Opus 5.5 Review Gates
 
 ```bash
@@ -407,11 +421,18 @@ python3 .antigravity/scripts/invoke_opus_reviewer.py --mode diff-review \
   --evidence .asw/evidence \
   --output .asw/reviews/<slug>-opus-diff-review.md
 
-# 4. Run Harness² Recursive Adaptation Loop + Automatic Obsidian Vault Experience Sync
+# 4. Run Harness² Recursive Adaptation Loop with SIM Carry-Over + Obsidian Vault Sync
 python3 .antigravity/scripts/run_harness_adapt.py --demo \
   --project <project-name> \
   --output .asw/evidence/adapt_run \
+  --sim-path .asw/sim/sim.json \
+  --carry-sim-from .asw/sim/prev_sim.json \
+  --model-family gemini-4-hydrogen-low \
   --sync-obsidian
+
+# 5. Run Paired 4-Arm Continual RSI Benchmark (Cross-Domain, Cross-Model & TOON Compression)
+python3 .antigravity/scripts/run_harness_adapt.py --benchmark-crsi \
+  --output docs/crsi-sim-benchmark.json
 ```
 
 ---
@@ -534,7 +555,8 @@ antigravity_swarm_coordinator/
 ├── docs/
 │   ├── token-calculator.html          # Self-contained interactive HTML5 token savings slider calculator
 │   ├── quality-benchmark-report.json  # Redacted live SWE-MiniBench-5 dual-arm evaluation report
-│   └── adaptive-effort-benchmark.json # Stratified 16-task + 4-trap + SWE-MiniBench-5 adaptive effort report
+│   ├── adaptive-effort-benchmark.json # Stratified 16-task + 4-trap + SWE-MiniBench-5 adaptive effort report
+│   └── crsi-sim-benchmark.json        # Paired 4-arm Continual RSI & Budgeted TOON-SIM transfer report
 │
 ├── global_entrypoint/
 │   └── GEMINI.md                      # Global instructions deployed to ~/.gemini/GEMINI.md & ~/.agents/AGENTS.md
@@ -546,7 +568,7 @@ antigravity_swarm_coordinator/
 │   │   ├── asw-reviewer.toml          # Release & Functional Reviewer (claude-opus-5-5)
 │   │   └── asw-reviewer-lite.toml     # Light Opponent Reviewer for C1_LIGHT (gemini-4-neon-low)
 │   ├── harness2/                      # Vendored & cross-platform Google Research Harness² engine
-│   │   ├── core/                      # tree, recursion, selection, library, ledger, proposer, spec
+│   │   ├── core/                      # tree, recursion, selection, library, ledger, sim, proposer, spec
 │   │   ├── substrate/                 # antigravity.py (ANTIGRAVITY_SURFACE), codex.py, opencode.py
 │   │   ├── adapter_swarm.py           # Git-worktree isolated rollout adapter with reuse_base=True
 │   │   └── cli/                       # CLI runners (demo.py, run_sweep.py, check.py, report.py)
@@ -586,7 +608,8 @@ antigravity_swarm_coordinator/
 │       ├── scripts/                   # ESM/Node.js hook, RTK rewriter, LSP, and status scripts
 │       └── skills/                    # ASW utility skills (asw-plan, asw-loop, asw-harness-adapt, ...)
 │
-├── tests/                             # 327 automated verification tests across 28 suites
+├── tests/                             # 341 automated verification tests across 29 suites
+│   ├── test_continual_rsi_sim.py      # Continual RSI SIMStore, TOON retrieval, RRSI pruner, ACE & CRSI benchmark
 │   ├── test_token_economizer.py       # EnvFacts lifecycle, TurnGuard, EnvelopeTracker & effective_tokens
 │   ├── test_token_economizer_e2e.py   # Hook channel hygiene & 6-session A/B token benchmark
 │   ├── test_quality_benchmark.py      # SWE-MiniBench-5 oracle, 8-tool isolation, 4-tier & README parity

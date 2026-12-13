@@ -38,9 +38,9 @@ for p in (_REPO_ROOT, _ANTIGRAVITY_DIR):
         sys.path.insert(0, str(p))
 
 try:
-    from harness2.core import context, library
+    from harness2.core import context, library, sim
 except ImportError:
-    from .antigravity.harness2.core import context, library
+    from .antigravity.harness2.core import context, library, sim
 
 # Expanded markers to catch raw grader verdicts and leaked test scores
 EXTENDED_VERDICT_MARKERS = tuple(context.GRADER_VERDICT_MARKERS) + (
@@ -354,14 +354,120 @@ def sync_library_to_obsidian(
     return sorted(synced_notes)
 
 
+def _infer_sim_problem_domain(prob: sim.SIMProblem) -> str:
+    for attempt in reversed(prob.attempts):
+        if attempt.domain and attempt.domain.strip():
+            return attempt.domain.strip()
+    return "general"
+
+
+def _infer_sim_problem_family(prob: sim.SIMProblem) -> str:
+    if prob.model_family:
+        return sim.infer_model_family(prob.model_family)
+    for attempt in reversed(prob.attempts):
+        fam = sim.infer_model_family(attempt.model_family or attempt.model_id)
+        if fam:
+            return fam
+    return ""
+
+
+def _format_attempt_action(attempt: sim.SIMAttempt) -> str:
+    files_txt = f" ({', '.join(attempt.files[:3])})" if attempt.files else ""
+    what_txt = (attempt.what or attempt.reason or "").strip()
+    return f"{what_txt}{files_txt}".strip()
+
+
+def _summarize_sim_problem_section(prob: sim.SIMProblem) -> str:
+    """Format a SIMProblem into a verdict-free Obsidian causal lesson section."""
+    family = _infer_sim_problem_family(prob)
+    accepted = [a for a in prob.attempts if a.accepted]
+    rejected = [a for a in prob.attempts if not a.accepted]
+    lines = [
+        f"### {prob.id}",
+        f"- **Root Cause**: {prob.name}",
+        f"- **Coupling Scope**: `{prob.coupling_scope}`",
+        f"- **Model Family**: `{family or 'any'}`",
+    ]
+    if accepted:
+        lines.append(f"- **Recommended Action**: {_format_attempt_action(accepted[-1])}")
+    if rejected:
+        avoid_items = "; ".join(_format_attempt_action(a) for a in rejected[-2:] if _format_attempt_action(a))
+        if avoid_items:
+            lines.append(f"- **Avoid / Rejected Paths**: {avoid_items}")
+    lines.append("")
+    section = "\n".join(lines)
+    assert_no_grader_verdicts(section)
+    return section
+
+
+def _write_sim_domain_note(
+    vault: Path,
+    project: str,
+    domain: str,
+    entries: list[tuple[str, str]],
+) -> Path:
+    target_dir = vault / "projects" / project / "experiences"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_file = target_dir / f"{domain}.md"
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    note_txt = target_file.read_text(encoding="utf-8") if target_file.is_file() else ""
+    for prob_id, section in entries:
+        if note_txt:
+            note_txt = _merge_task_into_note(note_txt, prob_id, section, project, domain, now_iso)
+        else:
+            note_txt = _create_new_note(project, domain, now_iso, section)
+    assert_no_grader_verdicts(note_txt)
+    target_file.write_text(note_txt, encoding="utf-8", newline="\n")
+    return target_file
+
+
+def sync_sim_to_obsidian(
+    sim_path: Path | str,
+    project: str,
+    vault_dir: Path | str | None = None,
+    active_model_family: str = "",
+) -> list[Path]:
+    """Sync sanitized SIMStore causal lessons into `<vault>/projects/<project>/experiences/<domain>.md`."""
+    store = sim.SIMStore.load(sim_path)
+    if not store.problems:
+        return []
+    vault = resolve_obsidian_vault(vault_dir)
+    by_domain: dict[str, list[tuple[str, str]]] = {}
+    for prob in store.problems:
+        if active_model_family.strip():
+            compat = store.check_transfer_compatibility(prob, active_model_family=active_model_family)
+            if compat.get("needs_recalibration"):
+                continue
+        domain = _infer_sim_problem_domain(prob)
+        section = _summarize_sim_problem_section(prob)
+        by_domain.setdefault(domain, []).append((prob.id, section))
+    return [_write_sim_domain_note(vault, project, dom, items) for dom, items in sorted(by_domain.items())]
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--library", type=Path, required=True, help="Path to library directory")
+    parser.add_argument("--library", type=Path, default=None, help="Path to library directory")
+    parser.add_argument("--sim-path", type=Path, default=None, help="Path to SIMStore JSON file or directory")
+    parser.add_argument("--model-family", type=str, default="", help="Optional active model family transfer filter")
     parser.add_argument("--project", type=str, required=True, help="Project name in Obsidian vault")
     parser.add_argument("--vault-dir", type=Path, default=None, help="Explicit Obsidian vault path")
     args = parser.parse_args(argv)
 
-    synced = sync_library_to_obsidian(args.library, project=args.project, vault_dir=args.vault_dir)
+    if args.library is None and args.sim_path is None:
+        parser.error("Provide at least one of --library or --sim-path.")
+
+    synced: list[Path] = []
+    if args.library is not None:
+        synced.extend(sync_library_to_obsidian(args.library, project=args.project, vault_dir=args.vault_dir))
+    if args.sim_path is not None:
+        synced.extend(
+            sync_sim_to_obsidian(
+                args.sim_path,
+                project=args.project,
+                vault_dir=args.vault_dir,
+                active_model_family=args.model_family,
+            )
+        )
     print(f"Synced {len(synced)} experience note(s) to Obsidian vault for project '{args.project}'.")
     for note in synced:
         print(f"  - {note}")

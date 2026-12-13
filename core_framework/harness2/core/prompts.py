@@ -434,6 +434,19 @@ _KEEP_BASE = """\
 KEEP_BASE is a real answer, not a failure. Adaptation that the evidence does not argue for is a
 regression: it costs context and buys nothing."""
 
+_SIM_POINTER_BLOCK = """\
+# PRIOR SELF-IMPROVEMENT MEMORY (`context/sim/SIM_VIEW.toon`)
+
+If `context/sim/SIM_VIEW.toon` is present, inspect it for recurring root causes, `avoid`
+dead-end edits (`rej > 0`), and `scope` provenance (`structural_invariant` transfers directly;
+`policy_coupled` with `recal=true` requires recalibration for the active model). Do not repeat
+a previously rejected mutation without new trajectory evidence."""
+
+
+def _sim_parts(include_sim: bool) -> list[str]:
+    """Return optional SIM pointer section without adding branches to stage builders."""
+    return [_SIM_POINTER_BLOCK] if include_sim else []
+
 
 def _work(bp: BenchPrompts) -> str:
     return f"# THE WORK\n\n{bp.work.strip()}"
@@ -844,7 +857,9 @@ def _st(surface: SurfaceSpec | str) -> _SurfaceText:
     return got
 
 
-def _tts_propose(bp: BenchPrompts, dim: str, st: _SurfaceText, *, k: int, index: int) -> str:
+def _tts_propose(
+    bp: BenchPrompts, dim: str, st: _SurfaceText, *, k: int, index: int, include_sim: bool = False
+) -> str:
     """propose(), in the tts pack's words."""
     block = (_TTS_INV if dim == "INV" else _TTS_DOM).format(
         deliverable=bp.deliverable_word,
@@ -876,11 +891,13 @@ def _tts_propose(bp: BenchPrompts, dim: str, st: _SurfaceText, *, k: int, index:
     ]
     if bp.yardstick.strip():
         parts.append(f"# WHAT GOOD PROCESS LOOKS LIKE HERE\n\n{bp.yardstick.strip()}")
-    parts += [ANSWER_FREE, EVIDENCE_BOUNDARY, st.tts_surface]
+    parts += _sim_parts(include_sim) + [ANSWER_FREE, EVIDENCE_BOUNDARY, st.tts_surface]
     return _tidy("\n\n".join(parts))
 
 
-def _tts_aggregate(bp: BenchPrompts, st: _SurfaceText, *, k: int, index: int) -> str:
+def _tts_aggregate(
+    bp: BenchPrompts, st: _SurfaceText, *, k: int, index: int, include_sim: bool = False
+) -> str:
     """aggregate(), in the tts pack's words."""
     n = 2 * k
     parts = [
@@ -931,6 +948,7 @@ def _tts_aggregate(bp: BenchPrompts, st: _SurfaceText, *, k: int, index: int) ->
             if bp.yardstick.strip()
             else []
         ),
+        *_sim_parts(include_sim),
         ANSWER_FREE,
         EVIDENCE_BOUNDARY,
         st.tts_surface,
@@ -1001,6 +1019,7 @@ def propose(
     k: int = 1,
     index: int = 1,
     round_t: int | None = None,
+    include_sim: bool = False,
 ) -> str:
     """The job for one INV or DOM candidate. `round_t` set => sequential mode, pass t."""
     if dim not in ("INV", "DOM"):
@@ -1008,7 +1027,7 @@ def propose(
     st = _st(surface)
 
     if bp.prompt_pack == "tts" and round_t is None:
-        return _tts_propose(bp, dim, st, k=k, index=index)
+        return _tts_propose(bp, dim, st, k=k, index=index, include_sim=include_sim)
     block = (st.inv if dim == "INV" else st.dom).format(
         deliverable=bp.deliverable_word,
         domain=bp.domain_word,
@@ -1058,15 +1077,22 @@ def propose(
     ]
     if bp.yardstick.strip():
         parts.append(f"# WHAT GOOD PROCESS LOOKS LIKE HERE\n\n{bp.yardstick.strip()}")
-    parts += [ANSWER_FREE, EVIDENCE_BOUNDARY, st.surface_md]
+    parts += _sim_parts(include_sim) + [ANSWER_FREE, EVIDENCE_BOUNDARY, st.surface_md]
     return _tidy("\n\n".join(parts))
 
 
-def aggregate(bp: BenchPrompts, surface: SurfaceSpec | str, *, k: int = 1, index: int = 1) -> str:
+def aggregate(
+    bp: BenchPrompts,
+    surface: SurfaceSpec | str,
+    *,
+    k: int = 1,
+    index: int = 1,
+    include_sim: bool = False,
+) -> str:
     """agg-k: compose ONE final from all base evidence and all 2k candidates."""
     st = _st(surface)
     if bp.prompt_pack == "tts":
-        return _tts_aggregate(bp, st, k=k, index=index)
+        return _tts_aggregate(bp, st, k=k, index=index, include_sim=include_sim)
     n = 2 * k
     return _tidy(
         "\n\n".join(
@@ -1119,6 +1145,7 @@ def aggregate(bp: BenchPrompts, surface: SurfaceSpec | str, *, k: int = 1, index
                     if bp.yardstick.strip()
                     else []
                 ),
+                *_sim_parts(include_sim),
                 ANSWER_FREE,
                 EVIDENCE_BOUNDARY,
                 st.surface_md,
@@ -1133,7 +1160,14 @@ def aggregate(bp: BenchPrompts, surface: SurfaceSpec | str, *, k: int = 1, index
     )
 
 
-def compose_round(bp: BenchPrompts, surface: SurfaceSpec | str, *, t: int, k: int) -> str:
+def compose_round(
+    bp: BenchPrompts,
+    surface: SurfaceSpec | str,
+    *,
+    t: int,
+    k: int,
+    include_sim: bool = False,
+) -> str:
     """seq-k: compose checkpoint C_t from this round's candidates and every earlier round."""
     st = _st(surface)
     final = t >= k
@@ -1172,6 +1206,7 @@ def compose_round(bp: BenchPrompts, surface: SurfaceSpec | str, *, t: int, k: in
                 + "\n\nHere `KEEP_BASE` means keep the CURRENT checkpoint in `context/harness/` "
                 "unchanged; it does not restore the original harness. In `<notes>`, identify which "
                 "rounds' edits survive and which were dropped or restored.",
+                *_sim_parts(include_sim),
                 ANSWER_FREE,
                 EVIDENCE_BOUNDARY,
                 st.surface_md,

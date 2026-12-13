@@ -1,0 +1,116 @@
+{
+  "benchmark": "crsi_sim_paired_transfer_v1",
+  "opt_tokens": 0.0,
+  "arms": {
+    "cold_start": {
+      "cross_domain_pass_rate": 0.6,
+      "cross_model_pass_rate": 0.7,
+      "mean_pass_rate": 0.65
+    },
+    "harness_only_transfer": {
+      "cross_domain_pass_rate": 0.6,
+      "cross_model_pass_rate": 0.4,
+      "mean_pass_rate": 0.5
+    },
+    "problem_only_memory": {
+      "cross_domain_pass_rate": 0.7,
+      "cross_model_pass_rate": 0.4,
+      "mean_pass_rate": 0.55
+    },
+    "full_budgeted_toon_sim": {
+      "cross_domain_pass_rate": 1.0,
+      "cross_model_pass_rate": 1.0,
+      "mean_pass_rate": 1.0
+    }
+  },
+  "cross_domain_shift": {
+    "source_domain": "billing_ledger",
+    "target_domain": "telemetry_pipeline",
+    "arms": {
+      "cold_start": {
+        "passed": 6,
+        "total": 10,
+        "pass_rate": 0.6,
+        "validated_harness": true,
+        "always_on_chars": 83,
+        "repeated_rejected_mutations": 1,
+        "rrsi_bloat_blocked": 0
+      },
+      "harness_only_transfer": {
+        "passed": 6,
+        "total": 10,
+        "pass_rate": 0.6,
+        "validated_harness": true,
+        "always_on_chars": 974,
+        "repeated_rejected_mutations": 0,
+        "rrsi_bloat_blocked": 0
+      },
+      "problem_only_memory": {
+        "passed": 7,
+        "total": 10,
+        "pass_rate": 0.7,
+        "validated_harness": true,
+        "always_on_chars": 64,
+        "repeated_rejected_mutations": 0,
+        "rrsi_bloat_blocked": 0
+      },
+      "full_budgeted_toon_sim": {
+        "passed": 10,
+        "total": 10,
+        "pass_rate": 1.0,
+        "validated_harness": true,
+        "always_on_chars": 64,
+        "repeated_rejected_mutations": 0,
+        "rrsi_bloat_blocked": 1,
+        "rrsi_positive_accepted": true,
+        "structural_gates_preserved": true
+      }
+    }
+  },
+  "cross_model_shift": {
+    "source_model": "claude-opus-5-5",
+    "target_models": [
+      "gemini-4-hydrogen-low",
+      "local:qwen3.8-27b"
+    ],
+    "arms": {
+      "cold_start": {
+        "passed": 7,
+        "total": 10,
+        "pass_rate": 0.7,
+        "validated_harness": true
+      },
+      "harness_only_transfer": {
+        "passed": 4,
+        "total": 10,
+        "pass_rate": 0.4,
+        "validated_harness": true
+      },
+      "problem_only_memory": {
+        "passed": 4,
+        "total": 10,
+        "pass_rate": 0.4,
+        "validated_harness": true
+      },
+      "full_budgeted_toon_sim": {
+        "passed": 10,
+        "total": 10,
+        "pass_rate": 1.0,
+        "validated_harness": true,
+        "needs_recalibration_detected": true,
+        "local_recalibration_detected": true,
+        "policy_coupled_isolated": true,
+        "structural_gates_preserved": true,
+        "ace_delta_rev": 2,
+        "ace_recall_bytes": 2358
+      }
+    }
+  },
+  "token_compression": {
+    "archive_problem_count": 59,
+    "raw_sim_json_tokens": 13586,
+    "budgeted_toon_sim_tokens": 403,
+    "token_budget_cap": 1200,
+    "token_reduction_pct": 97.03
+  }
+}

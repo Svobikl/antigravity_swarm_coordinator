@@ -33,10 +33,13 @@ import fnmatch
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import TYPE_CHECKING, Mapping, Sequence
 
 from . import tree as harness_tree
 from .spec import BenchmarkAdapter, RunView
+
+if TYPE_CHECKING:
+    from .sim import SIMStore
 
 
 @dataclass
@@ -55,6 +58,7 @@ class ContextTree:
     deliverables_mode: str = "contents"
     source_files: int = 0
     decisions: int = 0
+    sim_view: bool = False
 
     @property
     def layout(self) -> str:
@@ -69,21 +73,7 @@ class ContextTree:
             more = f" (+{len(self.rollouts) - 6} more)" if len(self.rollouts) > 6 else ""
             lines.append(f"context/rollouts/               FULL trajectories: {names}{more}")
         if self.deliverables:
-            if self.deliverables_mode == "names":
-                lines.append(
-                    "context/deliverables/<label>/    INDEX.md lists WHICH files each "
-                    "rollout produced -- names only."
-                )
-                lines.append(
-                    "                                 File contents are deliberately "
-                    "not provided on this benchmark; work from the trajectories and "
-                    "the file set itself."
-                )
-            else:
-                lines.append(
-                    "context/deliverables/<label>/    the files each rollout produced, "
-                    "one per artifact (browse INDEX.md for the set)"
-                )
+            lines.extend(_deliverable_layout_lines(self.deliverables_mode))
         if self.harness_files:
             lines.append(
                 f"context/harness/                the harness you are editing "
@@ -94,12 +84,69 @@ class ContextTree:
                 f"context/pool/                   {len(self.pool)} candidates, each "
                 f"with its harness and its rollout"
             )
-        if self.library:
-            lines.append(
-                "context/library/                earlier tasks in this "
-                "area -- browse INDEX.md first, then open what looks relevant"
-            )
+        _append_archive_pointers(lines, library=self.library, sim_view=self.sim_view)
         return "\n".join(lines)
+
+
+def _deliverable_layout_lines(mode: str) -> list[str]:
+    if mode == "names":
+        return [
+            "context/deliverables/<label>/    INDEX.md lists WHICH files each "
+            "rollout produced -- names only.",
+            "                                 File contents are deliberately "
+            "not provided on this benchmark; work from the trajectories and "
+            "the file set itself.",
+        ]
+    return [
+        "context/deliverables/<label>/    the files each rollout produced, "
+        "one per artifact (browse INDEX.md for the set)"
+    ]
+
+
+def _append_archive_pointers(lines: list[str], *, library: bool, sim_view: bool) -> None:
+    if library:
+        lines.append(
+            "context/library/                earlier tasks in this "
+            "area -- browse INDEX.md first, then open what looks relevant"
+        )
+    if sim_view:
+        lines.append(
+            "context/sim/SIM_VIEW.toon       prior root-cause attempts & transfer guard "
+            "(TOON, <=1,200 tokens)"
+        )
+
+
+def _resolve_adapter_model_id(adapter: BenchmarkAdapter, active_model_id: str) -> str:
+    if active_model_id:
+        return active_model_id
+    channels = getattr(adapter.spec, "channels", {}) or {}
+    proposer_ch = channels.get("proposer")
+    return str(getattr(proposer_ch, "model", "") or "")
+
+
+def _write_sim_view(
+    dest: Path,
+    adapter: BenchmarkAdapter,
+    task_id: str,
+    sim_store: SIMStore | None,
+    sim_query: str,
+    active_model_id: str,
+    sim_max_tokens: int,
+) -> bool:
+    """Write budgeted TOON SIM archive to `context/sim/SIM_VIEW.toon` when `sim_store` is set."""
+    if sim_store is None:
+        return False
+    query = sim_query.strip() or adapter.task_prompt(task_id)
+    model_id = _resolve_adapter_model_id(adapter, active_model_id)
+    toon_text = sim_store.query_toon_view(
+        query,
+        max_tokens=sim_max_tokens,
+        active_model_id=model_id,
+    )
+    sim_dir = dest / "sim"
+    sim_dir.mkdir(parents=True, exist_ok=True)
+    (sim_dir / "SIM_VIEW.toon").write_text(toon_text, encoding="utf-8")
+    return True
 
 
 def build(
@@ -113,6 +160,10 @@ def build(
     pool: Sequence[tuple[str, Path, RunView | None]] = (),
     decisions: Mapping[str, str] | None = None,
     obs_trunc: int | None = None,
+    sim_store: SIMStore | None = None,
+    sim_query: str = "",
+    active_model_id: str = "",
+    sim_max_tokens: int = 1200,
 ) -> ContextTree:
     """Write the evidence tree; return what landed, so the mission describes only that.
 
@@ -164,6 +215,16 @@ def build(
         shutil.copytree(library_dir, dest / "library", dirs_exist_ok=True)
         lib = True
 
+    sim_view = _write_sim_view(
+        dest,
+        adapter,
+        task_id,
+        sim_store,
+        sim_query,
+        active_model_id,
+        sim_max_tokens,
+    )
+
     assert_no_leak_paths(dest, adapter.spec.leak_globs)
 
     assert_no_grader_verdicts(dest)
@@ -185,6 +246,7 @@ def build(
         deliverables_mode=("names" if names_only else "contents"),
         source_files=source_files,
         decisions=len(decisions or {}),
+        sim_view=sim_view,
     )
 
 
@@ -466,8 +528,9 @@ def assert_no_grader_verdicts(
         if not p.is_file():
             continue
         rel = p.relative_to(root).as_posix()
+        rel_lower = rel.lower()
         for m in markers:
-            if m in rel:
+            if m.lower() in rel_lower:
                 raise ValueError(
                     f"grader verdict would enter model context: {rel!r} matched marker {m!r} "
                     f"in its NAME. The tripwire in core.context fired -- this is a leak, not "
@@ -479,9 +542,11 @@ def assert_no_grader_verdicts(
             body = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        body_lower = body.lower()
         for m in markers:
-            if m in body:
-                where = body.index(m)
+            ml = m.lower()
+            if ml in body_lower:
+                where = body_lower.index(ml)
                 raise ValueError(
                     f"grader verdict would enter model context: {rel!r} contains marker {m!r} "
                     f"at offset {where} ({body[max(0, where - 60) : where + 120]!r}). The "
@@ -497,8 +562,9 @@ def assert_tree_has_no_grader_verdicts(
     rolled or stored: such a tree could never afterwards be served as evidence.
     """
     for rel in sorted(tree):
+        rel_lower = rel.lower()
         for m in markers:
-            if m in rel:
+            if m.lower() in rel_lower:
                 raise ValueError(
                     f"harness file {rel!r} has grader-verdict marker {m!r} in its NAME; rename "
                     f"it -- files carrying these strings cannot be served as evidence to later "
@@ -507,9 +573,11 @@ def assert_tree_has_no_grader_verdicts(
         if Path(rel).suffix.lower() not in _MARKER_SCAN_SUFFIXES:
             continue
         body = str(tree[rel])
+        body_lower = body.lower()
         for m in markers:
-            if m in body:
-                where = body.index(m)
+            ml = m.lower()
+            if ml in body_lower:
+                where = body_lower.index(ml)
                 raise ValueError(
                     f"harness file {rel!r} contains grader-verdict marker {m!r} at offset "
                     f"{where} ({body[max(0, where - 60) : where + 120]!r}); remove or rename "

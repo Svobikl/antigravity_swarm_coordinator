@@ -783,6 +783,175 @@ def jaccard_similarity(text1: str, text2: str) -> float:
     return len(t1 & t2) / len(t1 | t2)
 
 
+VALID_COUPLING_SCOPES = frozenset({"structural_invariant", "policy_coupled"})
+_MODEL_FAMILY_ALIASES = {
+    "opus": "claude-opus",
+    "sonnet": "claude-sonnet",
+    "haiku": "claude-haiku",
+    "carbon": "gemini-4-carbon",
+    "neon": "gemini-4-neon",
+    "hydrogen": "gemini-4-hydrogen",
+}
+_EFFORT_SUFFIX_RE = re.compile(r"(?:[-:](?:low|medium|high|xhigh))+$", re.IGNORECASE)
+_CLAUDE_TIER_RE = re.compile(r"^(claude-[a-z]+)(?:-\d+(?:[.-]\d+)*)?$", re.IGNORECASE)
+_VERDICT_MARKERS = (
+    "deterministic_eval_summary",
+    "deterministic_eval_result",
+    "judge_scope_and_deterministic_status",
+    "Judge findings on the rendered result",
+    '"passed_count"',
+    '"pass_rate"',
+    '"test_pass_rate"',
+    "Verdict: PASS",
+    "Verdict: FAIL",
+    "Score: 100",
+    "Score:",
+    "test_pass_rate",
+    "passed_count",
+    "pass_rate",
+    "judge_findings",
+)
+
+
+def _scan_text_for_verdicts(text: str, markers: tuple[str, ...] = _VERDICT_MARKERS) -> None:
+    lowered = text.lower()
+    for marker in markers:
+        idx = lowered.find(marker.lower())
+        if idx != -1:
+            snippet = text[max(0, idx - 30) : idx + 60]
+            raise ValueError(
+                f"grader verdict would leak into knowledge vault: matched marker {marker!r} near {snippet!r}"
+            )
+
+
+def _scan_file_for_verdicts(path: Path, markers: tuple[str, ...] = _VERDICT_MARKERS) -> None:
+    lower_name = path.name.lower()
+    for marker in markers:
+        if marker.lower() in lower_name:
+            raise ValueError(f"grader verdict marker {marker!r} matched in filename: {path.name!r}")
+    try:
+        _scan_text_for_verdicts(path.read_text(encoding="utf-8", errors="replace"), markers)
+    except OSError:
+        pass
+
+
+def assert_no_grader_verdicts(target: Path | str, markers: tuple[str, ...] = _VERDICT_MARKERS) -> None:
+    """Validate that text, file, or directory does not leak raw grader verdicts into Obsidian."""
+    if isinstance(target, Path):
+        p = target
+    else:
+        try:
+            p = Path(target)
+            if not p.exists():
+                _scan_text_for_verdicts(target, markers)
+                return
+        except (OSError, ValueError):
+            _scan_text_for_verdicts(target, markers)
+            return
+    if p.is_dir():
+        for item in p.rglob("*"):
+            if item.is_file():
+                _scan_file_for_verdicts(item, markers)
+        return
+    if p.is_file():
+        _scan_file_for_verdicts(p, markers)
+
+
+def normalize_cue_key(cue: str) -> str:
+    """Normalize a lesson cue into a punctuation-insensitive root-cause key."""
+    cleaned = re.sub(r"[\W_]+", "_", (cue or "").lower()).strip("_")
+    return cleaned or "unknown_cue"
+
+
+def validate_coupling_scope(scope: str | None) -> str:
+    """Validate lesson coupling scope ('structural_invariant' or 'policy_coupled')."""
+    if scope is None or not str(scope).strip():
+        return "structural_invariant"
+    norm = str(scope).strip()
+    if norm not in VALID_COUPLING_SCOPES:
+        raise ValueError(
+            f"invalid coupling_scope {norm!r}; expected one of {sorted(VALID_COUPLING_SCOPES)}"
+        )
+    return norm
+
+
+def canonicalize_model_family(model_id: str | None) -> str:
+    """Normalize model IDs and short tier names into a canonical family key."""
+    raw = str(model_id or "").strip().lower()
+    if not raw:
+        return ""
+    if raw.startswith("local/"):
+        raw = "local:" + raw.split("/", 1)[1]
+    elif "/" in raw and not raw.startswith("local:"):
+        raw = raw.split("/", 1)[1]
+    raw = _EFFORT_SUFFIX_RE.sub("", raw)
+    claude_match = _CLAUDE_TIER_RE.match(raw)
+    if claude_match:
+        raw = claude_match.group(1)
+    return _MODEL_FAMILY_ALIASES.get(raw, raw)
+
+
+def lesson_matches_active_model(lesson: dict[str, str], active_model: str | None) -> bool:
+    """Return True if a lesson applies to `active_model` under coupling-scope rules."""
+    if not active_model or not str(active_model).strip():
+        return True
+    if (lesson.get("coupling_scope") or "structural_invariant") != "policy_coupled":
+        return True
+    lesson_fam = canonicalize_model_family(lesson.get("model_family", ""))
+    active_fam = canonicalize_model_family(active_model)
+    if not lesson_fam or not active_fam:
+        return False
+    if lesson_fam == active_fam:
+        return True
+    if active_fam.startswith("local:") and lesson_fam in active_fam.split(":", 1)[1]:
+        return True
+    return False
+
+
+def _parse_ace_metadata(part: str) -> dict[str, str]:
+    """Extract ACE delta metadata (scope, model_family, rev) from a lesson block."""
+    meta = {"coupling_scope": "structural_invariant", "model_family": "", "rev": "1"}
+    m_meta = re.search(r"-\s+\*\*ACE Metadata\*\*:\s*([^\r\n]+)", part)
+    if not m_meta:
+        return meta
+    for token in m_meta.group(1).split("|"):
+        if "=" not in token:
+            continue
+        k, v = (x.strip() for x in token.split("=", 1))
+        if k == "scope" and v in VALID_COUPLING_SCOPES:
+            meta["coupling_scope"] = v
+        elif k == "model_family":
+            meta["model_family"] = v
+        elif k == "rev" and v.isdigit():
+            meta["rev"] = v
+    return meta
+
+
+def _distilled_meta_suffix(lesson: dict[str, str]) -> str:
+    """Format compact provenance suffix for distilled lessons when non-default."""
+    scope = lesson.get("coupling_scope", "structural_invariant")
+    family = lesson.get("model_family", "")
+    rev = int(lesson.get("rev", "1") or 1)
+    tags: list[str] = []
+    if scope == "policy_coupled":
+        tags.append(f"{scope}:{family}" if family else scope)
+    if rev > 1:
+        tags.append(f"rev={rev}")
+    return f" [{', '.join(tags)}]" if tags else ""
+
+
+def _format_ace_meta_line(lesson: dict[str, str]) -> str:
+    """Format ACE Metadata bullet line for full lesson storage."""
+    scope = lesson.get("coupling_scope") or "structural_invariant"
+    family = (lesson.get("model_family") or "").strip()
+    rev = int(lesson.get("rev", "1") or 1)
+    parts = [f"scope={scope}"]
+    if family:
+        parts.append(f"model_family={family}")
+    parts.append(f"rev={rev}")
+    return "\n- **ACE Metadata**: " + " | ".join(parts)
+
+
 def parse_lesson_blocks(markdown_text: str) -> list[dict[str, str]]:
     """Parse lesson blocks from markdown into structured dicts."""
     blocks: list[dict[str, str]] = []
@@ -822,6 +991,7 @@ def parse_lesson_blocks(markdown_text: str) -> list[dict[str, str]]:
                 "mistake": mistake,
                 "rule": rule,
                 "raw_block": part,
+                **_parse_ace_metadata(part),
             })
     return blocks
 
@@ -829,11 +999,11 @@ def parse_lesson_blocks(markdown_text: str) -> list[dict[str, str]]:
 def format_lesson_distilled(lesson: dict[str, str]) -> str:
     """Format lesson as an extractive When -> Rule entry, omitting historical mistake text."""
     date_str = f"[{lesson['date']}] " if lesson.get("date") else ""
-    return f"- **{date_str}When:** {lesson['cue']} -> **Rule:** {lesson['rule']}"
+    return f"- **{date_str}When:** {lesson['cue']} -> **Rule:** {lesson['rule']}{_distilled_meta_suffix(lesson)}"
 
 
 def format_lesson_full(lesson: dict[str, str]) -> str:
-    """Format lesson in full 3-bullet Markdown form."""
+    """Format lesson in full 3-bullet Markdown form with ACE metadata."""
     date_str = f"[{lesson['date']}] " if lesson.get("date") else ""
     title = lesson.get("title") or lesson.get("cue", "")[:60]
     proj_tag = f" (Project: [[projects/{lesson['project']}/{lesson['project']}|{lesson['project']}]])" if lesson.get("project") else ""
@@ -842,6 +1012,7 @@ def format_lesson_full(lesson: dict[str, str]) -> str:
         f"- **Cue (When)**: {lesson['cue']}{proj_tag}\n"
         f"- **Mistake / User Correction**: {lesson['mistake']}\n"
         f"- **Mandatory Rule**: {lesson['rule']}"
+        f"{_format_ace_meta_line(lesson)}"
     )
 
 
@@ -1146,6 +1317,93 @@ def slice_rules(
     return "\n\n---\n\n".join(sliced_parts) + "\n"
 
 
+def _build_lesson_entry(
+    cue: str,
+    mistake: str,
+    rule: str,
+    project: str | None,
+    coupling_scope: str,
+    model_family: str,
+) -> dict[str, str]:
+    """Create a structured lesson dictionary ready for ACE upsert."""
+    today = datetime.date.today().isoformat()
+    return {
+        "date": today,
+        "title": cue[:80],
+        "cue": cue,
+        "project": project.strip() if project and project.strip() else "",
+        "mistake": mistake,
+        "rule": rule,
+        "coupling_scope": coupling_scope,
+        "model_family": model_family,
+        "rev": "1",
+    }
+
+
+def _merge_lesson_entry(existing: dict[str, str], incoming: dict[str, str]) -> dict[str, str]:
+    """Delta-merge an incoming lesson update into an existing root-cause block."""
+    prev_rev = int(existing.get("rev", "1") or 1)
+    scope = incoming["coupling_scope"] if incoming["coupling_scope"] == "policy_coupled" else existing.get("coupling_scope", "structural_invariant")
+    family = incoming["model_family"] or existing.get("model_family", "")
+    return {
+        "date": incoming["date"],
+        "title": incoming["title"],
+        "cue": incoming["cue"],
+        "project": incoming["project"] or existing.get("project") or "",
+        "mistake": incoming["mistake"],
+        "rule": incoming["rule"],
+        "coupling_scope": scope,
+        "model_family": family,
+        "rev": str(prev_rev + 1),
+    }
+
+
+def _upsert_lesson_markdown(existing_text: str, incoming: dict[str, str]) -> str:
+    """Update a matching normalized-cue lesson in place or append a new lesson block."""
+    target_key = normalize_cue_key(incoming["cue"])
+    for block in parse_lesson_blocks(existing_text):
+        if normalize_cue_key(block.get("cue", "")) == target_key:
+            merged = _merge_lesson_entry(block, incoming)
+            return existing_text.replace(block["raw_block"], format_lesson_full(merged), 1)
+    return existing_text.rstrip() + "\n\n" + format_lesson_full(incoming) + "\n"
+
+
+def _ensure_project_lessons_file(proj_lessons: Path, p_name: str, today: str) -> None:
+    if proj_lessons.is_file():
+        return
+    proj_lessons.parent.mkdir(parents=True, exist_ok=True)
+    proj_lessons.write_text(
+        f"---\n"
+        f"tags: [lesson, gotchas, project/{p_name}]\n"
+        f"type: lessons\n"
+        f'project: "[[projects/{p_name}/{p_name}|{p_name}]]"\n'
+        f"created: {today}\n"
+        f"---\n\n"
+        f"# {p_name} — Project Lessons & Regression Traps\n\n"
+        f"Parent Project: [[projects/{p_name}/{p_name}|{p_name}]]\n\n"
+        f"## Project-Specific Lessons\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def _upsert_global_lesson(v_dir: Path, entry: dict[str, str]) -> Path:
+    global_lessons = v_dir / "lessons" / "Engineering Lessons and Anti-Patterns.md"
+    g_txt = global_lessons.read_text(encoding="utf-8", errors="replace")
+    updated = _upsert_lesson_markdown(g_txt, entry)
+    global_lessons.write_text(updated, encoding="utf-8", newline="\n")
+    return global_lessons
+
+
+def _upsert_project_lesson(v_dir: Path, p_name: str, entry: dict[str, str]) -> Path:
+    proj_lessons = v_dir / "projects" / p_name / "Project Lessons.md"
+    _ensure_project_lessons_file(proj_lessons, p_name, entry["date"])
+    p_txt = proj_lessons.read_text(encoding="utf-8", errors="replace")
+    updated = _upsert_lesson_markdown(p_txt, entry)
+    proj_lessons.write_text(updated, encoding="utf-8", newline="\n")
+    return proj_lessons
+
+
 def record_lesson(
     *,
     vault_dir: Path | str | None = None,
@@ -1154,60 +1412,34 @@ def record_lesson(
     rule: str,
     project: str | None = None,
     global_scope: bool = False,
+    coupling_scope: str = "structural_invariant",
+    model_family: str = "",
     home_dir: Path | None = None,
 ) -> list[Path]:
-    """Record a self-learning engineering lesson from a user correction or bug fix."""
+    """Record or delta-merge a self-learning engineering lesson in the Obsidian Vault."""
     c_str = (cue or "").strip()
     m_str = (mistake or "").strip()
     r_str = (rule or "").strip()
     if not c_str or not m_str or not r_str:
         raise ValueError("--cue, --mistake, and --rule must all be non-empty.")
 
+    assert_no_grader_verdicts(f"{c_str}\n{m_str}\n{r_str}")
+    clean_scope = validate_coupling_scope(coupling_scope)
+    clean_family = str(model_family or "").strip()
+
     v_dir = resolve_vault_dir(vault_dir, home_dir=home_dir)
     init_vault(v_dir, home_dir=home_dir)
 
-    today = datetime.date.today().isoformat()
-    proj_tag = f" (Project: [[projects/{project.strip()}/{project.strip()}|{project.strip()}]])" if project and project.strip() else ""
-    block = (
-        f"\n### [{today}] {c_str[:80]}\n"
-        f"- **Cue (When)**: {c_str}{proj_tag}\n"
-        f"- **Mistake / User Correction**: {m_str}\n"
-        f"- **Mandatory Rule**: {r_str}\n"
-    )
-
+    entry = _build_lesson_entry(c_str, m_str, r_str, project, clean_scope, clean_family)
     updated_files: list[Path] = []
     scope_info = classify_lesson_scope(c_str, r_str, project=project)
     is_project_scoped = bool(project and project.strip() and not global_scope and scope_info.get("scope") == "project")
 
     if not is_project_scoped or global_scope or not project:
-        global_lessons = v_dir / "lessons" / "Engineering Lessons and Anti-Patterns.md"
-        g_txt = global_lessons.read_text(encoding="utf-8", errors="replace")
-        if r_str not in g_txt:
-            global_lessons.write_text(g_txt.rstrip() + "\n" + block, encoding="utf-8", newline="\n")
-        updated_files.append(global_lessons)
+        updated_files.append(_upsert_global_lesson(v_dir, entry))
 
     if project and project.strip():
-        p_name = project.strip()
-        proj_lessons = v_dir / "projects" / p_name / "Project Lessons.md"
-        if not proj_lessons.is_file():
-            proj_lessons.parent.mkdir(parents=True, exist_ok=True)
-            proj_lessons.write_text(
-                f"---\n"
-                f"tags: [lesson, gotchas, project/{p_name}]\n"
-                f"type: lessons\n"
-                f'project: "[[projects/{p_name}/{p_name}|{p_name}]]"\n'
-                f"created: {today}\n"
-                f"---\n\n"
-                f"# {p_name} — Project Lessons & Regression Traps\n\n"
-                f"Parent Project: [[projects/{p_name}/{p_name}|{p_name}]]\n\n"
-                f"## Project-Specific Lessons\n",
-                encoding="utf-8",
-                newline="\n",
-            )
-        p_txt = proj_lessons.read_text(encoding="utf-8", errors="replace")
-        if r_str not in p_txt:
-            proj_lessons.write_text(p_txt.rstrip() + "\n" + block, encoding="utf-8", newline="\n")
-        updated_files.append(proj_lessons)
+        updated_files.append(_upsert_project_lesson(v_dir, project.strip(), entry))
 
     return updated_files
 
@@ -1670,6 +1902,26 @@ def _collect_chub_notes_for_recall(
     return [by_id[k] for k in sorted(by_id)]
 
 
+def _filter_lessons_for_model(
+    lessons: list[dict[str, str]], active_model: str | None
+) -> list[dict[str, str]]:
+    """Filter out policy_coupled lessons whose model family does not match active_model."""
+    return [lesson for lesson in lessons if lesson_matches_active_model(lesson, active_model)]
+
+
+def _build_recall_cache_key(
+    project_name: str | None,
+    task_type: str,
+    query: str | None,
+    top_k: int,
+    full: bool,
+    max_tokens: int,
+    active_model: str | None,
+    vault_hash: str,
+) -> str:
+    return f"{project_name}:{task_type}:{query}:{top_k}:{full}:{max_tokens}:{active_model or ''}:{vault_hash}"
+
+
 def recall_context(
     *,
     vault_dir: Path | str | None = None,
@@ -1681,6 +1933,7 @@ def recall_context(
     full: bool = False,
     max_tokens: int = 2450,
     session_cache: bool = False,
+    active_model: str | None = None,
     home_dir: Path | None = None,
     chub_dir: Path | str | None = None,
 ) -> str:
@@ -1740,7 +1993,9 @@ def recall_context(
                     st = f.stat()
                     mtimes_str += f"chub:{f.name}:{st.st_mtime_ns}:{st.st_size};"
         vault_hash = hashlib.sha256(mtimes_str.encode("utf-8")).hexdigest()[:16]
-        cache_key = f"{resolved_project_name}:{task_type}:{query}:{top_k}:{full}:{max_tokens}:{vault_hash}"
+        cache_key = _build_recall_cache_key(
+            resolved_project_name, task_type, query, top_k, full, max_tokens, active_model, vault_hash
+        )
 
         for cf in cache_files:
             if cf.is_file():
@@ -1816,6 +2071,7 @@ def recall_context(
                         if l["rule"].strip() not in seen_active_rules:
                             cross_project_lessons.append(l)
 
+    cross_project_lessons = _filter_lessons_for_model(cross_project_lessons, active_model)
     scored_cross = []
     seen_cross_rules: set[str] = set()
     for l in cross_project_lessons:
@@ -1828,6 +2084,9 @@ def recall_context(
 
     scored_cross.sort(key=lambda x: (x[0], x[1].get("date", "")), reverse=True)
     top_cross = [item[1] for item in scored_cross[: max(0, top_k)]]
+
+    universal_lessons = _filter_lessons_for_model(universal_lessons, active_model)
+    active_project_lessons = _filter_lessons_for_model(active_project_lessons, active_model)
 
     lesson_lines: list[str] = []
     if universal_lessons:
@@ -2218,6 +2477,24 @@ def main() -> int:
     parser.add_argument("--rule", type=str, default="", help="Mandatory rule to follow in the future")
     parser.add_argument("--project", type=str, default=None, help="Project name associated with the lesson or recall")
     parser.add_argument("--global", dest="global_scope", action="store_true", help="Store lesson in global ledger")
+    parser.add_argument(
+        "--coupling-scope",
+        type=str,
+        default="structural_invariant",
+        help="Coupling scope: structural_invariant (default) or policy_coupled",
+    )
+    parser.add_argument(
+        "--model-family",
+        type=str,
+        default="",
+        help="Source model family for policy_coupled lessons (e.g. opus, gemini-4-carbon)",
+    )
+    parser.add_argument(
+        "--active-model",
+        type=str,
+        default=None,
+        help="Active model ID/family used to filter policy_coupled lessons during --recall",
+    )
     parser.add_argument("--update-project-note", action="store_true", help="Update a project's architecture, decision, or lesson note")
     parser.add_argument("--section", type=str, default="decision", help="Target section: decision, architecture, lesson, summary")
     parser.add_argument("--title", type=str, default="", help="Entry title")
@@ -2284,6 +2561,8 @@ def main() -> int:
                 rule=args.rule,
                 project=args.project,
                 global_scope=args.global_scope,
+                coupling_scope=args.coupling_scope,
+                model_family=args.model_family,
             )
             print(json.dumps({"status": "recorded", "files": [str(p) for p in out_paths]}, indent=2))
             return 0
@@ -2364,6 +2643,7 @@ def main() -> int:
                 full=args.full,
                 max_tokens=args.max_tokens,
                 session_cache=args.session_cache,
+                active_model=args.active_model,
                 chub_dir=args.chub_dir,
             )
             try:

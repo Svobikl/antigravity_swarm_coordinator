@@ -6,7 +6,7 @@ description: Executes Harness2 recursive Propose-Probe-Compose-Select-Reflect ad
 # ASW Harness² Adaptation Engine
 
 ## Purpose
-Execute Harness² recursive self-improvement sweeps across Antigravity and Claude Code agent architectures. Coordinate the Quad-Model Cross-Family Cognitive Architecture, run closed-loop adaptation sweeps (`Propose -> Probe -> Compose -> Select -> Reflect`), and sync verified transferable lessons into the Obsidian Knowledge Vault without grader verdict leakage.
+Execute Harness² recursive self-improvement sweeps across Antigravity and Claude Code agent architectures. Coordinate the Quad-Model Cross-Family Cognitive Architecture, run closed-loop adaptation sweeps (`Propose -> Probe -> Compose -> Select -> Reflect`), persist cross-sweep Self-Improvement Memory (`SIMStore`), and sync verified transferable lessons into the Obsidian Knowledge Vault without grader verdict leakage.
 
 ## Quad-Model Cognitive Routing Matrix
 Every Harness² adaptation cycle enforces strict cross-family cognitive separation of duties:
@@ -39,21 +39,28 @@ The primary proposer (`Gemini 4 Carbon High`) MUST NEVER grade or select its own
    - Generates transferable lesson (`cue`, `lesson`, `evidence`, `confidence`) stored in `EXPERIENCE.md`.
    - Tripwire validation ensures zero grader verdict leaks (`assert_no_grader_verdicts`).
 
+## Continual RSI & Budgeted `TOON-SIM` Memory
+- **Persistent Root-Cause Ledger (`SIMStore`)**: Groups both accepted AND rejected mutations by canonical root-cause (`aliases`), tracking pre-registered `predicted` targets vs `fixed`/`missed` outcomes across sweeps (`--sim-path`, `--carry-sim-from`) so rejected dead-ends are never repeated.
+- **Coupling-Scope Transfer Guard (`--model-family`)**: Tags entries as `structural_invariant` (transfers across models) vs `policy_coupled` (scoped to `model_family`; flags `needs_recalibration=True` and excludes stale model hacks on cross-model shifts such as `claude-opus-5-5 -> gemini-4-hydrogen-low / local`).
+- **Budgeted `BM25 + TOON` Retrieval (`<= 1,200` tokens)**: Projects top-$K$ relevant `SIM` entries into `context/sim/SIM_VIEW.toon` (`opt_tokens = 0.0`) exclusively for `Proposer`/`Selector` turns, keeping `context/harness/` and idle `/asw` turns at `0` extra tokens.
+- **`RRSI` Simplicity Pruner**: `evaluate_rrsi_simplicity_gate()` rejects candidate trees that grow `always_on` bytes or `ast_metrics_bridge` `CCN` without fixing `>= 1` predicted failure, logging rejections to `SIMStore`.
+
 ## Continual Experience Sync to Obsidian Knowledge Vault
-Continual adaptation knowledge is synchronized into persistent long-term memory:
+Continual adaptation knowledge is synchronized into persistent long-term memory with `ACE` root-cause delta merging:
 - **Path-Independent Resolution**: The Obsidian Vault root is dynamically discovered via `resolve_obsidian_vault()` honoring `OBSIDIAN_VAULT_PATH` or defaulting to `Path.home() / "Documents" / "AgentMemory"`. Hardcoded user paths are strictly prohibited.
-- **Target Note**: `<vault>/projects/<project>/experiences/<domain>.md`.
-- **Note Schema**:
-  - YAML frontmatter with `type: harness-experience`, `project`, `domain`, and ISO `updated` timestamp.
-  - Granular sections per `task_id` detailing adopted harness, why chosen, and transferable lessons.
+- **Target Note**: `<vault>/projects/<project>/experiences/<domain>.md` (and `<vault>/lessons/Engineering Lessons and Anti-Patterns.md` via `ACE` delta curation within `< 10 KB` recall).
 - **Tripwire Gate**: Sync refuses any file that contains raw grader verdicts (`Score:`, `Verdict: PASS/FAIL`, `test_pass_rate`).
 
 ## Canonical Tooling & Scripts
-- Adaptation CLI:
+- Adaptation CLI with SIM Carry-Over & Model-Family Provenance:
   ```bash
-  python .antigravity/scripts/run_harness_adapt.py --demo --project <project> --output <dir> --sync-obsidian
+  python .antigravity/scripts/run_harness_adapt.py --demo --project <project> --output <dir> --sim-path <sim.json> --carry-sim-from <prev_sim.json> --model-family <model> --sync-obsidian
   ```
-- Standalone Experience Sync CLI:
+- Paired 4-Arm CRSI Benchmark CLI:
   ```bash
-  python .antigravity/scripts/sync_harness_experience.py --library <library_dir> --project <project>
+  python .antigravity/scripts/run_harness_adapt.py --benchmark-crsi --output docs/crsi-sim-benchmark.json
+  ```
+- Standalone Experience & SIM Sync CLI:
+  ```bash
+  python .antigravity/scripts/sync_harness_experience.py --library <library_dir> --sim-path <sim.json> --model-family <model> --project <project>
   ```
