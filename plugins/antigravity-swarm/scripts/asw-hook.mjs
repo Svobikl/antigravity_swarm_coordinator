@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
@@ -1151,6 +1151,66 @@ function evaluateProactiveCriticalQuota(payload, repoDir, promptText = "") {
   return buildCriticalQuotaSystemStep({ ...telemetry, thresholdPct }, lang);
 }
 
+function evaluatePendingRsiProposal(payload, repoDir, promptText = "") {
+  if (safeMode(payload)) return null;
+  const roots = [repoDir, join(__dirname, "..", "..", "..")].filter(Boolean);
+  const seen = new Set();
+  let pendingPlan = null;
+  for (const root of roots) {
+    const plansDir = join(root, ".asw", "plans");
+    if (!existsSync(plansDir)) continue;
+    try {
+      const files = readdirSync(plansDir)
+        .filter((f) => /^rsi-\d{4}-\d{2}-\d{2}-sota\.md$/i.test(f))
+        .sort()
+        .reverse();
+      for (const fname of files) {
+        const full = join(plansDir, fname);
+        if (seen.has(full)) continue;
+        seen.add(full);
+        const raw = readFileSync(full, "utf8").slice(0, 800);
+        if (/^status:\s*draft\b/im.test(raw)) {
+          pendingPlan = { slug: fname.replace(/\.md$/i, ""), path: full, root };
+          break;
+        }
+      }
+      if (pendingPlan) break;
+    } catch {
+      // fail-open
+    }
+  }
+  if (!pendingPlan) return null;
+
+  const nowMs = Date.now();
+  const alertPath = join(homedir(), ".gemini", ".asw-rsi-alert-state.json");
+  const convKey = String(payload?.conversationId ?? payload?.sessionId ?? payload?.threadId ?? repoDir ?? "default");
+  if (checkAndMarkAlertShown(alertPath, `rsi:${convKey}:${pendingPlan.slug}`, nowMs)) return null;
+
+  const lang = detectPromptLanguage(promptText, payload);
+  const isCzech = lang === "cs";
+  const userMarkdown = isCzech
+    ? `Nový SOTA RSI návrh čeká na schválení (\`${pendingPlan.slug}\`). Napiš \`start-work ${pendingPlan.slug}\` pro jeho nasazení, nebo jej odmítni.`
+    : `New SOTA RSI proposal awaiting your approval (\`${pendingPlan.slug}\`). Run \`start-work ${pendingPlan.slug}\` to implement it, or dismiss.`;
+  const systemText = [
+    `PENDING HUMAN-GATED RSI SOTA PROPOSAL (${pendingPlan.slug}):`,
+    `- A biweekly SOTA research proposal is waiting at \`${pendingPlan.path}\` (status: draft).`,
+    `- Briefly inform the user in their language and ask if they want to run \`start-work ${pendingPlan.slug}\` or skip it.`,
+  ].join("\n");
+
+  return {
+    systemMessage: {
+      systemMessage: systemText,
+      metadata: {
+        user_markdown: userMarkdown,
+        rsi_proposal_pending: true,
+        slug: pendingPlan.slug,
+        plan_path: pendingPlan.path,
+      },
+    },
+  };
+}
+
+
 const isMain =
   Boolean(process.argv[1]) &&
   (resolve(process.argv[1]) === fileURLToPath(import.meta.url) ||
@@ -1188,6 +1248,7 @@ if (isMain) {
       safeMode(payload) || isSubsequentStep || isSyntheticCascade ? "" : directiveFor(rawPrompt, payload, repoDir);
     const pendingLspMsg = safeMode(payload) ? "" : consumePendingLspDiagnostic(repoDir);
     const quotaStep = evaluateProactiveCriticalQuota(payload, repoDir, rawPrompt);
+    const rsiStep = isSubsequentStep ? null : evaluatePendingRsiProposal(payload, repoDir, rawPrompt);
 
     const injectSteps = [];
     if (directive) {
@@ -1195,6 +1256,9 @@ if (isMain) {
     }
     if (quotaStep) {
       injectSteps.push(quotaStep);
+    }
+    if (rsiStep) {
+      injectSteps.push(rsiStep);
     }
     const ephParts = [];
     if (pendingLspMsg) ephParts.push(pendingLspMsg);

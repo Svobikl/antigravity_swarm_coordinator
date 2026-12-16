@@ -198,3 +198,36 @@ def test_M5_biweekly_cadence_gate_skips_when_not_due(tmp_path: Path) -> None:
         )
     assert res["status"] == "SKIPPED_NOT_DUE"
     mock_fetch.assert_not_called()
+
+
+def test_hook_surfaces_pending_rsi_proposal_in_session(tmp_path: Path) -> None:
+    import subprocess
+
+    plans_dir = tmp_path / ".asw" / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    draft = plans_dir / "rsi-2026-12-16-sota.md"
+    draft.write_text("---\ntitle: \"RSI Proposal\"\nstatus: draft\n---\n# Test\n", encoding="utf-8")
+
+    hook_path = REPO_ROOT / "plugins" / "antigravity-swarm" / "scripts" / "asw-hook.mjs"
+    payload = {
+        "cwd": str(tmp_path),
+        "conversationId": f"test-rsi-hook-{tmp_path.name}",
+        "invocationNum": 1,
+        "prompt": "ahoj, zkontroluj projekt",
+    }
+    res = subprocess.run(
+        ["node", str(hook_path)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    out = json.loads(res.stdout)
+    steps = out.get("injectSteps", [])
+    assert any(
+        "PENDING HUMAN-GATED RSI SOTA PROPOSAL (rsi-2026-12-16-sota)"
+        in str(s.get("systemMessage", {}).get("systemMessage", ""))
+        for s in steps
+    )
+
