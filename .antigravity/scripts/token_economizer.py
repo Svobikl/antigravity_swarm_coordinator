@@ -3126,23 +3126,47 @@ def _format_model_usage_table(models: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _discover_latest_transcript(brain_root: Path | None = None) -> Path | None:
+    """Locate the most recently modified Antigravity transcript.jsonl file."""
+    env_path = os.environ.get("ANTIGRAVITY_TRANSCRIPT_PATH", "").strip()
+    if env_path and brain_root is None:
+        cand = Path(env_path)
+        if cand.is_file():
+            return cand
+    root = brain_root if brain_root is not None else (Path.home() / ".gemini" / "antigravity" / "brain")
+    if not root.is_dir():
+        return None
+    best: tuple[float, Path] | None = None
+    for log_file in root.glob("*/.system_generated/logs/transcript.jsonl"):
+        try:
+            mtime = log_file.stat().st_mtime
+        except OSError:
+            continue
+        if best is None or mtime > best[0]:
+            best = (mtime, log_file)
+    return best[1] if best is not None else None
+
+
 def summarize_model_usage(
     *,
     transcript_path: Path | str | None = None,
     ledger_path: Path | str | None = None,
     repo: Path | str | None = None,
+    brain_root: Path | None = None,
 ) -> dict[str, Any]:
     """Aggregate input/output tokens per model across Antigravity transcripts and local LLM ledger."""
     eff_repo = Path(repo).resolve() if repo else Path.cwd().resolve()
     eff_ledger = Path(ledger_path) if ledger_path else (eff_repo / ".asw" / "state" / "token_usage_ledger.jsonl")
+    eff_transcript = Path(transcript_path) if transcript_path is not None else _discover_latest_transcript(brain_root)
     buckets: dict[tuple[str, str], dict[str, Any]] = {}
     _collect_ledger_usage(eff_ledger, buckets)
-    if transcript_path is not None:
-        _collect_transcript_model_usage(Path(transcript_path), buckets)
+    if eff_transcript is not None:
+        _collect_transcript_model_usage(eff_transcript, buckets)
 
     models = sorted(buckets.values(), key=lambda x: (x["backend"], x["model"]))
     return {
         "enabled": True,
+        "transcript_path": str(eff_transcript) if eff_transcript is not None else None,
         "models": models,
         "total_input_tokens": sum(m["input_tokens"] for m in models),
         "total_cache_read_tokens": sum(m["cache_read_input_tokens"] for m in models),

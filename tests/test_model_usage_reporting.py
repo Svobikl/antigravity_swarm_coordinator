@@ -144,3 +144,61 @@ def test_transcript_estimation_without_raw_usage(tmp_path: Path) -> None:
     assert entry["input_tokens"] > 0
     assert entry["output_tokens"] > 0
 
+
+def test_auto_discover_latest_transcript_when_omitted(tmp_path: Path) -> None:
+    import os
+    import time
+    import token_economizer as te
+    import local_hydrogen_runner as lhr
+
+    brain = tmp_path / "brain"
+    old_log = brain / "conv-old" / ".system_generated" / "logs" / "transcript.jsonl"
+    new_log = brain / "conv-new" / ".system_generated" / "logs" / "transcript.jsonl"
+    old_log.parent.mkdir(parents=True)
+    new_log.parent.mkdir(parents=True)
+
+    old_log.write_text(
+        json.dumps({"type": "USER_INPUT", "content": "<USER_SETTINGS_CHANGE>Model Selection to OldModel</USER_SETTINGS_CHANGE>\nhi"}) + "\n",
+        encoding="utf-8",
+    )
+    new_log.write_text(
+        json.dumps({"type": "USER_INPUT", "content": "<USER_SETTINGS_CHANGE>Model Selection to Gemini 4 Neon (Medium)</USER_SETTINGS_CHANGE>\nhello"}) + "\n",
+        encoding="utf-8",
+    )
+    now = time.time()
+    os.utime(old_log, (now - 100, now - 100))
+    os.utime(new_log, (now, now))
+
+    ledger_path = tmp_path / ".asw" / "state" / "token_usage_ledger.jsonl"
+    lhr.record_token_usage(
+        model="qwen3.8-27b",
+        endpoint="http://127.0.0.1:8090/v1",
+        usage={"prompt_tokens": 50, "completion_tokens": 25},
+        ledger_path=ledger_path,
+    )
+
+    summary = te.summarize_model_usage(
+        transcript_path=None,
+        ledger_path=ledger_path,
+        repo=tmp_path,
+        brain_root=brain,
+    )
+    by_key = {(m["model"], m["backend"]): m for m in summary["models"]}
+    assert ("Gemini 4 Neon (Medium)", "antigravity") in by_key
+    assert ("qwen3.8-27b", "local") in by_key
+    assert ("OldModel", "antigravity") not in by_key
+    assert summary["transcript_path"] == str(new_log)
+
+
+def test_negative_auto_discover_missing_brain_root(tmp_path: Path) -> None:
+    import token_economizer as te
+
+    summary = te.summarize_model_usage(
+        transcript_path=None,
+        ledger_path=tmp_path / "missing.jsonl",
+        repo=tmp_path,
+        brain_root=tmp_path / "nonexistent_brain",
+    )
+    assert summary["transcript_path"] is None
+    assert summary["models"] == []
+
