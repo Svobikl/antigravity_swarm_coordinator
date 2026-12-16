@@ -107,3 +107,40 @@ def test_negative_malformed_ledger_and_invalid_usage(tmp_path: Path) -> None:
     assert summary["models"][0]["input_tokens"] == 10
     assert summary["models"][0]["output_tokens"] == 4
 
+
+def test_transcript_estimation_without_raw_usage(tmp_path: Path) -> None:
+    import token_economizer as te
+
+    transcript = tmp_path / "transcript_no_usage.jsonl"
+    rows = [
+        {
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "content": "<USER_SETTINGS_CHANGE>Model Selection to Gemini 4 Hydrogen (Medium)</USER_SETTINGS_CHANGE>\nHello world",
+        },
+        {
+            "step_index": 1,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "thinking": "Let me think about this carefully.",
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "echo hi"}}],
+        },
+        {
+            "step_index": 2,
+            "source": "MODEL",
+            "type": "RUN_COMMAND",
+            "content": "hi\n",
+        },
+    ]
+    transcript.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    summary = te.summarize_model_usage(transcript_path=transcript, repo=tmp_path)
+    assert len(summary["models"]) == 1
+    entry = summary["models"][0]
+    assert entry["model"] == "Gemini 4 Hydrogen (Medium)"
+    assert entry["backend"] == "antigravity"
+    assert entry["exact"] is False
+    assert entry["input_tokens"] > 0
+    assert entry["output_tokens"] > 0
+

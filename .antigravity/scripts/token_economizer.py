@@ -3034,6 +3034,37 @@ def _collect_ledger_usage(
         )
 
 
+_SETTINGS_MODEL_RE = re.compile(
+    r"Model Selection(?:\s+from\s+.*?)?\s+to\s+([A-Za-z0-9 ._\-()]+?)(?:\.|</USER_SETTINGS_CHANGE>|\n|$)"
+)
+
+
+def _extract_settings_model(row: dict[str, Any]) -> str | None:
+    if isinstance(row.get("model"), str) and row["model"].strip():
+        return row["model"].strip()
+    content = str(row.get("content") or "")
+    if "USER_SETTINGS_CHANGE" in content:
+        m = _SETTINGS_MODEL_RE.search(content)
+        if m and m.group(1).strip():
+            return m.group(1).strip()
+    return None
+
+
+def _estimate_row_io_tokens(row: dict[str, Any]) -> tuple[int, int]:
+    row_type = str(row.get("type") or "").upper()
+    if row_type == "PLANNER_RESPONSE":
+        out_parts = [str(row.get("thinking") or ""), str(row.get("content") or "")]
+        if row.get("tool_calls"):
+            out_parts.append(json.dumps(row["tool_calls"], ensure_ascii=False))
+        return 0, estimate_tokens("\n".join(p for p in out_parts if p))
+    if row_type in ("CONVERSATION_HISTORY", "SYSTEM"):
+        return 0, 0
+    content = str(row.get("content") or "")
+    if content:
+        return estimate_tokens(content), 0
+    return 0, 0
+
+
 def _collect_transcript_model_usage(
     transcript_path: Path,
     buckets: dict[tuple[str, str], dict[str, Any]],
@@ -3051,8 +3082,9 @@ def _collect_transcript_model_usage(
             continue
         if not isinstance(row, dict):
             continue
-        if isinstance(row.get("model"), str) and row["model"].strip():
-            active_model = row["model"].strip()
+        detected_model = _extract_settings_model(row)
+        if detected_model:
+            active_model = detected_model
         usage = _extract_usage_from_row(row)
         if usage is not None:
             _accumulate_usage_bucket(
@@ -3063,6 +3095,18 @@ def _collect_transcript_model_usage(
                 cache_read_tokens=usage["cache_read_input_tokens"],
                 output_tokens=usage["output_tokens"],
                 exact=True,
+            )
+            continue
+        est_in, est_out = _estimate_row_io_tokens(row)
+        if est_in > 0 or est_out > 0:
+            _accumulate_usage_bucket(
+                buckets,
+                model=active_model,
+                backend="antigravity",
+                input_tokens=est_in,
+                cache_read_tokens=0,
+                output_tokens=est_out,
+                exact=False,
             )
 
 
