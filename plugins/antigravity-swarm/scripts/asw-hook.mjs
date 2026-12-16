@@ -235,7 +235,19 @@ function hasExplicitLocalHydrogenOptIn() {
   return s === "1" || s === "true" || s === "yes" || s === "on";
 }
 
-export function buildLocalHydrogenDirective(hb) {
+function resolveLocalHydrogenRunnerCmd(repoDir) {
+  const localRunner = repoDir ? join(repoDir, ".antigravity", "scripts", "local_hydrogen_runner.py") : "";
+  if (localRunner && existsSync(localRunner)) {
+    return ".antigravity/scripts/local_hydrogen_runner.py";
+  }
+  const globalRunner = join(homedir(), ".gemini", "scripts", "local_hydrogen_runner.py");
+  if (existsSync(globalRunner)) {
+    return globalRunner;
+  }
+  return ".antigravity/scripts/local_hydrogen_runner.py";
+}
+
+export function buildLocalHydrogenDirective(hb, repoDir = "") {
   if (!hb || typeof hb !== "object") return "";
   const status = String(hb.status ?? "").trim();
   if (status === "LOCAL_HYDROGEN_DISABLED" || status === "DISABLED") return "";
@@ -247,9 +259,10 @@ export function buildLocalHydrogenDirective(hb) {
     const ep = sanitizeToken(hb.endpoint);
     const model = sanitizeToken(hb.model);
     if (!ep || !model) return "";
+    const runnerCmd = resolveLocalHydrogenRunnerCmd(repoDir);
     return [
       `LOCAL_HYDROGEN_ACTIVE (endpoint=${ep} | model=${model}):`,
-      `- Run Hydrogen tasks via \`python .antigravity/scripts/local_hydrogen_runner.py --endpoint "${ep}" --model "${model}" --task "<prompt>" --json\`.`,
+      `- Run Hydrogen tasks via \`python ${runnerCmd} --endpoint "${ep}" --model "${model}" --task "<prompt>" --json\`.`,
       `- On \`FALLBACK_TO_HYDROGEN\`, immediately retry via \`invoke_subagent(..., Model="flash")\`.`,
     ].join("\n");
   }
@@ -776,12 +789,11 @@ export function directiveFor(prompt, payload = {}, repoDir = "") {
 
   const effortBlock = buildEffortRoutingDirective(route, { isXhigh: hasXhigh });
   const localHydrogenBlock =
-    !isConsultation &&
     base &&
     route &&
     route.enabled !== false &&
     isLocalHydrogenAutoEnabled(repoDir)
-      ? buildLocalHydrogenDirective(route.hydrogen_backend)
+      ? buildLocalHydrogenDirective(route.hydrogen_backend, repoDir)
       : "";
 
   const sections = [];

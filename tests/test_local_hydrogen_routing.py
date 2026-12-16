@@ -1477,6 +1477,85 @@ class TestLocalHydrogenRemediationHardening(unittest.TestCase):
             self.assertTrue(seeded_cfg.get("local_hydrogen_auto"))
             self.assertEqual(seeded_cfg.get("local_llm_urls"), [])
 
+    def test_hook_emits_local_hydrogen_in_consultation_and_resolves_runner_path(self) -> None:
+        import threading
+
+        class _ConsultHandler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                body = json.dumps({"data": [{"id": "qwen4-35b-a3b"}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _ConsultHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                empty_proj = root / "empty_proj"
+                empty_proj.mkdir()
+                fake_home = root / "fake_home"
+                global_scripts = fake_home / ".gemini" / "scripts"
+                global_scripts.mkdir(parents=True)
+                global_runner = global_scripts / "local_hydrogen_runner.py"
+                global_runner.write_text("# stub runner\n", encoding="utf-8")
+
+                env = dict(os.environ)
+                env["HOME"] = str(fake_home)
+                env["USERPROFILE"] = str(fake_home)
+                env["ASW_LOCAL_LLM_URLS"] = f"http://127.0.0.1:{srv.server_address[1]}/v1"
+                env["ASW_LOCAL_HYDROGEN_AUTO"] = "1"
+                hook_path = REPO_ROOT / "plugins" / "antigravity-swarm" / "scripts" / "asw-hook.mjs"
+                payload = {
+                    "cwd": str(empty_proj),
+                    "conversationId": f"consult-{root.name}",
+                    "invocationNum": 1,
+                    "prompt": "/asw zda bychom dosahli break-even pointu a pri kolika uzivatelich?",
+                }
+                proc = subprocess.run(
+                    ["node", str(hook_path)],
+                    input=json.dumps(payload),
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                    timeout=15,
+                    check=True,
+                )
+                out = json.loads(proc.stdout)
+                msg = str(out["injectSteps"][0]["userMessage"])
+                self.assertIn("LOCAL_HYDROGEN_ACTIVE", msg)
+                self.assertIn(str(global_runner), msg)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_negative_backfill_preserves_existing_and_handles_missing_dir(self) -> None:
+        scripts_dir = str(REPO_ROOT / ".antigravity" / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import memory_manager
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self.assertFalse(memory_manager.ensure_project_antigravity(root / "nonexistent_dir"))
+            proj = root / "existing_proj"
+            (proj / ".antigravity" / "scripts").mkdir(parents=True)
+            (proj / ".antigravity" / "rules").mkdir(parents=True)
+            (proj / ".antigravity" / "scripts" / "memory_manager.py").write_text("# custom\n", encoding="utf-8")
+            (proj / ".antigravity" / "rules" / "GLOBAL_DEVELOPMENT_RULES.md").write_text("# existing\n", encoding="utf-8")
+
+            ok = memory_manager.ensure_project_antigravity(proj)
+            self.assertTrue(ok)
+            self.assertTrue((proj / ".antigravity" / "scripts" / "local_hydrogen_runner.py").is_file())
+            self.assertTrue((proj / ".antigravity" / "scripts" / "decision_router.py").is_file())
+            self.assertEqual((proj / ".antigravity" / "scripts" / "memory_manager.py").read_text(encoding="utf-8"), "# custom\n")
+
 
 if __name__ == "__main__":
     unittest.main()

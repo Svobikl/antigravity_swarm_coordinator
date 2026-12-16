@@ -533,15 +533,24 @@ def _detect_project_metadata(project_path: Path) -> dict[str, object]:
     }
 
 
+def _has_required_antigravity_files(target_ag: Path) -> bool:
+    """Return True only when all core and local-Hydrogen scripts/rules are present."""
+    required = (
+        target_ag / "scripts" / "memory_manager.py",
+        target_ag / "scripts" / "local_hydrogen_runner.py",
+        target_ag / "scripts" / "decision_router.py",
+        target_ag / "rules" / "GLOBAL_DEVELOPMENT_RULES.md",
+    )
+    return all(p.is_file() for p in required)
+
+
 def ensure_project_antigravity(project_path: Path, home_dir: Path | None = None) -> bool:
     """Ensure the target project directory has .antigravity/scripts, rules, and agents provisioned."""
     proj_dir = project_path.expanduser().resolve()
     if not proj_dir.is_dir():
         return False
     target_ag = proj_dir / ".antigravity"
-    if (target_ag / "scripts" / "memory_manager.py").is_file() and (
-        target_ag / "rules" / "GLOBAL_DEVELOPMENT_RULES.md"
-    ).is_file():
+    if _has_required_antigravity_files(target_ag):
         return True
 
     base_home = home_dir.expanduser().resolve() if home_dir else Path.home()
@@ -566,8 +575,9 @@ def ensure_project_antigravity(project_path: Path, home_dir: Path | None = None)
         if src_sub.is_dir():
             dst_sub.mkdir(parents=True, exist_ok=True)
             for item in src_sub.iterdir():
-                if item.is_file():
-                    shutil.copy2(item, dst_sub / item.name)
+                dst_item = dst_sub / item.name
+                if item.is_file() and not dst_item.is_file():
+                    shutil.copy2(item, dst_item)
     return (target_ag / "scripts" / "memory_manager.py").is_file()
 
 
