@@ -241,3 +241,40 @@ def test_dedup_across_repo_and_global_ledger(tmp_path: Path) -> None:
     assert m["input_tokens"] == 407
     assert m["output_tokens"] == 4520
 
+
+def test_format_compact_tokens_k_m_b_and_negative(tmp_path: Path) -> None:
+    import token_economizer as te
+
+    assert te.format_compact_tokens(-5) == "0"
+    assert te.format_compact_tokens(0) == "0"
+    assert te.format_compact_tokens(197) == "197"
+    assert te.format_compact_tokens(2810) == "2.8K"
+    assert te.format_compact_tokens(240500) == "240.5K"
+    assert te.format_compact_tokens(32500000) == "32.5M"
+    assert te.format_compact_tokens(1240000000) == "1.2B"
+
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(
+        json.dumps(
+            {
+                "call_id": "fmt-1",
+                "backend": "local",
+                "model": "qwen3.8-27b",
+                "input_tokens": 240500,
+                "cache_read_input_tokens": 32500000,
+                "output_tokens": 2810,
+                "exact": True,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    summary = te.summarize_model_usage(
+        transcript_path=tmp_path / "missing.jsonl",
+        ledger_path=ledger,
+        repo=tmp_path,
+    )
+    assert "240.5K" in summary["markdown_table"]
+    assert "32.5M" in summary["markdown_table"]
+    assert "2.8K" in summary["markdown_table"]
+

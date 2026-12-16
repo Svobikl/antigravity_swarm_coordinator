@@ -3116,6 +3116,18 @@ def _collect_transcript_model_usage(
             )
 
 
+def format_compact_tokens(value: int | float) -> str:
+    """Format token counts cleanly as exact integers (<1K) or 1-decimal K/M/B."""
+    n = max(0.0, float(value or 0))
+    if n >= 1_000_000_000:
+        return f"{n / 1_000_000_000:.1f}B"
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}K"
+    return str(int(n))
+
+
 def _format_model_usage_table(models: list[dict[str, Any]]) -> str:
     if not models:
         return "| Model | Backend | Calls | Input Tokens | Cache Read | Output Tokens | Source |\n| :--- | :--- | ---: | ---: | ---: | ---: | :--- |\n| *(none recorded)* | - | 0 | 0 | 0 | 0 | - |"
@@ -3127,7 +3139,9 @@ def _format_model_usage_table(models: list[dict[str, Any]]) -> str:
         src = "exact (API)" if m.get("exact") else "est."
         lines.append(
             f"| `{m['model']}` | {m['backend']} | {m['calls']} | "
-            f"{m['input_tokens']} | {m['cache_read_input_tokens']} | {m['output_tokens']} | {src} |"
+            f"{format_compact_tokens(m['input_tokens'])} | "
+            f"{format_compact_tokens(m['cache_read_input_tokens'])} | "
+            f"{format_compact_tokens(m['output_tokens'])} | {src} |"
         )
     return "\n".join(lines)
 
