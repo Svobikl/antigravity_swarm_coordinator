@@ -64,3 +64,7 @@ Continual adaptation knowledge is synchronized into persistent long-term memory 
   ```bash
   python .antigravity/scripts/sync_harness_experience.py --library <library_dir> --sim-path <sim.json> --model-family <model> --project <project>
   ```
+- Biweekly SOTA Research Scout (14-Day Human-Gated Proposal Loop):
+  ```bash
+  python .antigravity/scripts/rsi_research_scout.py --run-if-due --interval-days 14 --max-papers 5 --json
+  ```

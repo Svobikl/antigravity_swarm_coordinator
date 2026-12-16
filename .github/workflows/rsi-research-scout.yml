@@ -1,0 +1,35 @@
+name: Biweekly SOTA RSI Research Scout
+
+on:
+  schedule:
+    - cron: "0 6 1,15 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rsi-scout:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Biweekly SOTA Research Scout (Human-Gated)
+        run: |
+          python .antigravity/scripts/rsi_research_scout.py --run-if-due --interval-days 14 --max-papers 5 --json
+
+      - name: Upload SOTA Digest & Proposed Plans
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rsi-sota-research-proposal
+          path: |
+            .asw/research/
+            .asw/plans/
+          if-no-files-found: ignore

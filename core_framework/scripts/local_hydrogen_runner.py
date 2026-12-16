@@ -411,7 +411,52 @@ def run_local_hydrogen_task(
     }
     if isinstance(parsed_json, dict) and isinstance(parsed_json.get("usage"), dict):
         result["usage"] = parsed_json["usage"]
+    record_token_usage(
+        model=resolved_model,
+        endpoint=base_url,
+        usage=result.get("usage"),
+        prompt_chars=len(user_prompt),
+        output_chars=len(content),
+    )
     return result
+
+
+def record_token_usage(
+    *,
+    model: str,
+    endpoint: str,
+    usage: dict[str, Any] | None,
+    ledger_path: Path | None = None,
+    prompt_chars: int = 0,
+    output_chars: int = 0,
+) -> Path:
+    """Append one local LLM token-usage record to .asw/state/token_usage_ledger.jsonl."""
+    dest = ledger_path or (Path.cwd() / ".asw" / "state" / "token_usage_ledger.jsonl")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    has_exact = isinstance(usage, dict) and (
+        "prompt_tokens" in usage
+        or "input_tokens" in usage
+        or "completion_tokens" in usage
+        or "output_tokens" in usage
+    )
+    if has_exact and isinstance(usage, dict):
+        inp = int(usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0)
+        out = int(usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0)
+    else:
+        inp = max(0, prompt_chars // 4)
+        out = max(0, output_chars // 4)
+    entry = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "backend": "local",
+        "model": str(model or "local"),
+        "endpoint": str(endpoint or ""),
+        "input_tokens": inp,
+        "output_tokens": out,
+        "exact": bool(has_exact),
+    }
+    with dest.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return dest
 
 
 def main(argv: list[str] | None = None) -> int:

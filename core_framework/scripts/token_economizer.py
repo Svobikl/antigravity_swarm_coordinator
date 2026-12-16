@@ -2976,6 +2976,183 @@ def _run_reuse_map_ab_benchmark(tmp_dir: Path, model: str = "gemini-4-carbon") -
 # ---------------------------------------------------------------------------
 
 
+def _accumulate_usage_bucket(
+    buckets: dict[tuple[str, str], dict[str, Any]],
+    *,
+    model: str,
+    backend: str,
+    input_tokens: int,
+    cache_read_tokens: int,
+    output_tokens: int,
+    exact: bool,
+) -> None:
+    key = (str(model or "unknown"), str(backend or "antigravity"))
+    bucket = buckets.setdefault(
+        key,
+        {
+            "model": key[0],
+            "backend": key[1],
+            "calls": 0,
+            "input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "exact": True,
+        },
+    )
+    bucket["calls"] += 1
+    bucket["input_tokens"] += max(0, int(input_tokens))
+    bucket["cache_read_input_tokens"] += max(0, int(cache_read_tokens))
+    bucket["output_tokens"] += max(0, int(output_tokens))
+    if not exact:
+        bucket["exact"] = False
+
+
+def _collect_ledger_usage(
+    ledger_path: Path,
+    buckets: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    if not ledger_path.is_file():
+        return
+    for line in ledger_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            row = json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(row, dict):
+            continue
+        _accumulate_usage_bucket(
+            buckets,
+            model=str(row.get("model") or "local"),
+            backend=str(row.get("backend") or "local"),
+            input_tokens=int(row.get("input_tokens", 0) or 0),
+            cache_read_tokens=int(row.get("cache_read_input_tokens", 0) or 0),
+            output_tokens=int(row.get("output_tokens", 0) or 0),
+            exact=bool(row.get("exact", True)),
+        )
+
+
+def _collect_transcript_model_usage(
+    transcript_path: Path,
+    buckets: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    if not transcript_path.is_file():
+        return
+    active_model = "antigravity-main"
+    for line in transcript_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            row = json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(row, dict):
+            continue
+        if isinstance(row.get("model"), str) and row["model"].strip():
+            active_model = row["model"].strip()
+        usage = _extract_usage_from_row(row)
+        if usage is not None:
+            _accumulate_usage_bucket(
+                buckets,
+                model=active_model,
+                backend="antigravity",
+                input_tokens=usage["input_tokens"],
+                cache_read_tokens=usage["cache_read_input_tokens"],
+                output_tokens=usage["output_tokens"],
+                exact=True,
+            )
+
+
+def _format_model_usage_table(models: list[dict[str, Any]]) -> str:
+    if not models:
+        return "| Model | Backend | Calls | Input Tokens | Cache Read | Output Tokens | Source |\n| :--- | :--- | ---: | ---: | ---: | ---: | :--- |\n| *(none recorded)* | - | 0 | 0 | 0 | 0 | - |"
+    lines = [
+        "| Model | Backend | Calls | Input Tokens | Cache Read | Output Tokens | Source |",
+        "| :--- | :--- | ---: | ---: | ---: | ---: | :--- |",
+    ]
+    for m in models:
+        src = "exact (API)" if m.get("exact") else "est."
+        lines.append(
+            f"| `{m['model']}` | {m['backend']} | {m['calls']} | "
+            f"{m['input_tokens']} | {m['cache_read_input_tokens']} | {m['output_tokens']} | {src} |"
+        )
+    return "\n".join(lines)
+
+
+def summarize_model_usage(
+    *,
+    transcript_path: Path | str | None = None,
+    ledger_path: Path | str | None = None,
+    repo: Path | str | None = None,
+) -> dict[str, Any]:
+    """Aggregate input/output tokens per model across Antigravity transcripts and local LLM ledger."""
+    eff_repo = Path(repo).resolve() if repo else Path.cwd().resolve()
+    eff_ledger = Path(ledger_path) if ledger_path else (eff_repo / ".asw" / "state" / "token_usage_ledger.jsonl")
+    buckets: dict[tuple[str, str], dict[str, Any]] = {}
+    _collect_ledger_usage(eff_ledger, buckets)
+    if transcript_path is not None:
+        _collect_transcript_model_usage(Path(transcript_path), buckets)
+
+    models = sorted(buckets.values(), key=lambda x: (x["backend"], x["model"]))
+    return {
+        "enabled": True,
+        "models": models,
+        "total_input_tokens": sum(m["input_tokens"] for m in models),
+        "total_cache_read_tokens": sum(m["cache_read_input_tokens"] for m in models),
+        "total_output_tokens": sum(m["output_tokens"] for m in models),
+        "markdown_table": _format_model_usage_table(models),
+    }
+
+
+def _dispatch_cli_action(args: argparse.Namespace, repo: Path) -> dict[str, Any] | int:
+    """Dispatch parsed CLI action to the corresponding TokenEconomizer handler."""
+    if args.benchmark:
+        return run_benchmark(model=args.model, output_path=args.output)
+    if args.reuse_map:
+        rmap = build_codebase_reuse_map(repo, char_budget=args.char_budget)
+        return {
+            "enabled": True,
+            "repo": str(repo),
+            "char_budget": int(args.char_budget),
+            "chars": len(rmap),
+            "tokens": estimate_tokens(rmap),
+            "reuse_map": rmap,
+        }
+    if args.reuse_metrics is not None:
+        if args.reuse_metrics == "-":
+            diff_text = sys.stdin.read()
+        else:
+            diff_path = Path(args.reuse_metrics)
+            if not diff_path.is_file():
+                err = {"enabled": True, "error": f"Diff file not found: {diff_path}"}
+                print(json.dumps(err, indent=2), file=sys.stderr)
+                return 2
+            diff_text = diff_path.read_text(encoding="utf-8", errors="replace")
+        return compute_reuse_metrics(repo, diff_text)
+    if args.scan_shortcuts:
+        return scan_shortcuts(repo)
+    if args.model_usage_report:
+        return summarize_model_usage(transcript_path=args.transcript, repo=repo)
+    if args.scorecard:
+        return harness_scorecard(repo=repo, state_root=args.state_root)
+    if args.fold:
+        return fold_transcript(args.fold, repo=repo, state_root=args.state_root, model=args.model)
+    if args.session_start:
+        return session_start(repo=repo, state_root=args.state_root)
+    if args.check_turn:
+        return check_turn(args.check_turn, repo=repo, state_root=args.state_root, model=args.model)
+    if args.microskills:
+        return get_microskills(repo=repo, state_root=args.state_root)
+    if args.forget:
+        return forget_fact(args.forget, repo=repo, state_root=args.state_root)
+    if args.unforget:
+        return unforget_fact(args.unforget, repo=repo, state_root=args.state_root)
+    return status(repo=repo, state_root=args.state_root)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Antigravity TokenEconomizer Engine (Zero-API Overhead)")
     parser.add_argument("--status", action="store_true", help="Show TokenEconomizer state and status")
@@ -2991,6 +3168,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--char-budget", type=int, default=REUSE_MAP_CHAR_BUDGET, help="Character budget for --reuse-map")
     parser.add_argument("--reuse-metrics", type=str, default=None, help="Compute symbol reuse metrics from diff file or '-' for stdin")
     parser.add_argument("--scan-shortcuts", action="store_true", help="Scan source files for shortcut/ponytail markers")
+    parser.add_argument("--model-usage-report", action="store_true", help="Summarize per-model input/output token usage")
+    parser.add_argument("--transcript", type=str, default=None, help="Optional transcript JSONL path for --model-usage-report")
     parser.add_argument("--repo", type=str, default=None, help="Target repository directory")
     parser.add_argument("--state-root", type=str, default=None, help="Override state root directory")
     parser.add_argument("--output", type=str, default=None, help="Optional JSON output file path")
@@ -3005,47 +3184,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out, indent=2))
         return 0
 
-    if args.benchmark:
-        result = run_benchmark(model=args.model, output_path=args.output)
-    elif args.reuse_map:
-        rmap = build_codebase_reuse_map(repo, char_budget=args.char_budget)
-        result = {
-            "enabled": True,
-            "repo": str(repo),
-            "char_budget": int(args.char_budget),
-            "chars": len(rmap),
-            "tokens": estimate_tokens(rmap),
-            "reuse_map": rmap,
-        }
-    elif args.reuse_metrics is not None:
-        if args.reuse_metrics == "-":
-            diff_text = sys.stdin.read()
-        else:
-            diff_path = Path(args.reuse_metrics)
-            if not diff_path.is_file():
-                err = {"enabled": True, "error": f"Diff file not found: {diff_path}"}
-                print(json.dumps(err, indent=2), file=sys.stderr)
-                return 2
-            diff_text = diff_path.read_text(encoding="utf-8", errors="replace")
-        result = compute_reuse_metrics(repo, diff_text)
-    elif args.scan_shortcuts:
-        result = scan_shortcuts(repo)
-    elif args.scorecard:
-        result = harness_scorecard(repo=repo, state_root=args.state_root)
-    elif args.fold:
-        result = fold_transcript(args.fold, repo=repo, state_root=args.state_root, model=args.model)
-    elif args.session_start:
-        result = session_start(repo=repo, state_root=args.state_root)
-    elif args.check_turn:
-        result = check_turn(args.check_turn, repo=repo, state_root=args.state_root, model=args.model)
-    elif args.microskills:
-        result = get_microskills(repo=repo, state_root=args.state_root)
-    elif args.forget:
-        result = forget_fact(args.forget, repo=repo, state_root=args.state_root)
-    elif args.unforget:
-        result = unforget_fact(args.unforget, repo=repo, state_root=args.state_root)
-    else:
-        result = status(repo=repo, state_root=args.state_root)
+    result = _dispatch_cli_action(args, repo)
+    if isinstance(result, int):
+        return result
 
     if args.output and not args.benchmark:
         write_json_atomic(args.output, result)

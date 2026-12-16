@@ -1,0 +1,109 @@
+"""Tests for per-model and local/cloud token usage reporting."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / ".antigravity" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+
+def test_local_runner_records_usage_and_economizer_summarizes(tmp_path: Path) -> None:
+    import local_hydrogen_runner as lhr
+    import token_economizer as te
+
+    ledger_path = tmp_path / ".asw" / "state" / "token_usage_ledger.jsonl"
+    lhr.record_token_usage(
+        model="qwen4-35b-a3b",
+        endpoint="http://127.0.0.1:8090/v1",
+        usage={"prompt_tokens": 120, "completion_tokens": 45},
+        ledger_path=ledger_path,
+    )
+    lhr.record_token_usage(
+        model="qwen4-35b-a3b",
+        endpoint="http://127.0.0.1:8090/v1",
+        usage={"prompt_tokens": 80, "completion_tokens": 15},
+        ledger_path=ledger_path,
+    )
+
+    transcript = tmp_path / "transcript.jsonl"
+    rows = [
+        {
+            "step_index": 0,
+            "type": "USER_INPUT",
+            "content": "<USER_SETTINGS_CHANGE>Model Selection to Gemini 4 Hydrogen (Medium)</USER_SETTINGS_CHANGE>",
+        },
+        {
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "model": "gemini-4-neon-high",
+            "usage": {"input_tokens": 500, "cache_read_input_tokens": 200, "output_tokens": 90},
+        },
+    ]
+    transcript.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    summary = te.summarize_model_usage(
+        transcript_path=transcript,
+        ledger_path=ledger_path,
+        repo=tmp_path,
+    )
+    by_key = {(m["model"], m["backend"]): m for m in summary["models"]}
+
+    assert ("qwen4-35b-a3b", "local") in by_key
+    local_entry = by_key[("qwen4-35b-a3b", "local")]
+    assert local_entry["input_tokens"] == 200
+    assert local_entry["output_tokens"] == 60
+    assert local_entry["calls"] == 2
+    assert local_entry["exact"] is True
+
+    assert ("gemini-4-neon-high", "antigravity") in by_key
+    cloud_entry = by_key[("gemini-4-neon-high", "antigravity")]
+    assert cloud_entry["input_tokens"] == 500
+    assert cloud_entry["output_tokens"] == 90
+    assert "| Model |" in summary["markdown_table"]
+    assert "qwen4-35b-a3b" in summary["markdown_table"]
+
+
+def test_summarize_model_usage_empty_sources(tmp_path: Path) -> None:
+    import token_economizer as te
+
+    summary = te.summarize_model_usage(
+        transcript_path=tmp_path / "missing.jsonl",
+        ledger_path=tmp_path / "missing_ledger.jsonl",
+        repo=tmp_path,
+    )
+    assert summary["models"] == []
+    assert summary["total_input_tokens"] == 0
+    assert summary["total_output_tokens"] == 0
+
+
+def test_negative_malformed_ledger_and_invalid_usage(tmp_path: Path) -> None:
+    import local_hydrogen_runner as lhr
+    import token_economizer as te
+
+    ledger_path = tmp_path / ".asw" / "state" / "token_usage_ledger.jsonl"
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_path.write_text("{corrupt-json\n\n[]\n", encoding="utf-8")
+
+    # Missing usage falls back to deterministic char/4 estimation with exact=False
+    lhr.record_token_usage(
+        model="local-est",
+        endpoint="http://127.0.0.1:8090/v1",
+        usage=None,
+        ledger_path=ledger_path,
+        prompt_chars=40,
+        output_chars=16,
+    )
+    summary = te.summarize_model_usage(
+        transcript_path=tmp_path / "missing.jsonl",
+        ledger_path=ledger_path,
+        repo=tmp_path,
+    )
+    assert len(summary["models"]) == 1
+    assert summary["models"][0]["exact"] is False
+    assert summary["models"][0]["input_tokens"] == 10
+    assert summary["models"][0]["output_tokens"] == 4
+

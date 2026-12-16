@@ -668,6 +668,15 @@ def _atomic_write_text(dest: Path, text: str) -> None:
         raise
 
 
+def normalize_paper_id(paper_id: str) -> str:
+    """Normalize an arXiv or canonical paper ID by stripping URL prefix and version suffix."""
+    raw = str(paper_id or "").strip()
+    if "/abs/" in raw:
+        raw = raw.rsplit("/abs/", 1)[-1]
+    raw = raw.strip().rstrip("/")
+    return re.sub(r"v\d+$", "", raw, flags=re.IGNORECASE)
+
+
 class SIMStore:
     """Persistent root-cause-grouped Self-Improvement Memory across sweeps."""
 
@@ -677,11 +686,54 @@ class SIMStore:
         *,
         problems: Sequence[SIMProblem] = (),
         carried_from: Sequence[str] = (),
+        seen_paper_ids: Sequence[str] = (),
+        external_research: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         self.path: Path | None = _resolve_sim_file(path) if path is not None else None
         self.problems: list[SIMProblem] = list(problems)
         self.carried_from: list[str] = _dedupe_strings(carried_from)
+        self.seen_paper_ids: list[str] = _dedupe_strings(
+            [normalize_paper_id(pid) for pid in seen_paper_ids if normalize_paper_id(pid)]
+        )
+        self.external_research: dict[str, dict[str, Any]] = {
+            normalize_paper_id(k): dict(v)
+            for k, v in (external_research or {}).items()
+            if normalize_paper_id(k) and isinstance(v, Mapping)
+        }
         self._lock = threading.RLock()
+
+    def has_seen_paper(self, paper_id: str) -> bool:
+        """Return True if `paper_id` (ignoring arXiv version suffix) was already recorded."""
+        norm = normalize_paper_id(paper_id)
+        if not norm:
+            return False
+        with self._lock:
+            return norm in self.seen_paper_ids or norm in self.external_research
+
+    def mark_paper_seen(
+        self,
+        paper_id: str,
+        *,
+        title: str = "",
+        url: str = "",
+        status: str = "evaluated",
+        provenance: str = "external_research",
+    ) -> str:
+        """Record an external research paper in SIMStore for deduplication across runs."""
+        norm = normalize_paper_id(paper_id)
+        if not norm:
+            raise ValueError("paper_id must be non-empty")
+        with self._lock:
+            if norm not in self.seen_paper_ids:
+                self.seen_paper_ids.append(norm)
+            self.external_research[norm] = {
+                "paper_id": norm,
+                "title": str(title).strip(),
+                "url": str(url).strip(),
+                "status": str(status).strip() or "evaluated",
+                "provenance": str(provenance).strip() or "external_research",
+            }
+            return norm
 
     def _find_problem(self, key: str) -> SIMProblem | None:
         for problem in self.problems:
@@ -893,6 +945,8 @@ class SIMStore:
         return {
             "version": 1,
             "carried_from": list(self.carried_from),
+            "seen_paper_ids": list(self.seen_paper_ids),
+            "external_research": {k: dict(v) for k, v in self.external_research.items()},
             "problems": [p.to_dict() for p in self.problems],
         }
 
@@ -923,6 +977,8 @@ class SIMStore:
             resolved,
             problems=problems,
             carried_from=list(raw.get("carried_from") or []),
+            seen_paper_ids=list(raw.get("seen_paper_ids") or []),
+            external_research=raw.get("external_research") or {},
         )
 
     @classmethod
@@ -936,6 +992,11 @@ class SIMStore:
         dst_store.carried_from = _dedupe_strings(
             [*dst_store.carried_from, *src_store.carried_from, src_marker]
         )
+        dst_store.seen_paper_ids = _dedupe_strings(
+            [*dst_store.seen_paper_ids, *src_store.seen_paper_ids]
+        )
+        for pid, meta in src_store.external_research.items():
+            dst_store.external_research.setdefault(pid, dict(meta))
         for prob in src_store.problems:
             carried_copy = SIMProblem.from_dict(prob.to_dict())
             carried_copy.carried_from = _dedupe_strings([*carried_copy.carried_from, src_marker])
