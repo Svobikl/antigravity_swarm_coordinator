@@ -202,3 +202,42 @@ def test_negative_auto_discover_missing_brain_root(tmp_path: Path) -> None:
     assert summary["transcript_path"] is None
     assert summary["models"] == []
 
+
+def test_dedup_across_repo_and_global_ledger(tmp_path: Path) -> None:
+    import token_economizer as te
+
+    repo_ledger = tmp_path / ".asw" / "state" / "token_usage_ledger.jsonl"
+    global_ledger = tmp_path / "global_ledger.jsonl"
+    repo_ledger.parent.mkdir(parents=True, exist_ok=True)
+
+    c1 = {
+        "call_id": "call-1",
+        "backend": "local",
+        "model": "qwen3.8-27b",
+        "input_tokens": 197,
+        "output_tokens": 2810,
+        "exact": True,
+    }
+    c2 = {
+        "call_id": "call-2",
+        "backend": "local",
+        "model": "qwen3.8-27b",
+        "input_tokens": 210,
+        "output_tokens": 1710,
+        "exact": True,
+    }
+    repo_ledger.write_text(json.dumps(c1) + "\n", encoding="utf-8")
+    global_ledger.write_text(json.dumps(c1) + "\n" + json.dumps(c2) + "\n", encoding="utf-8")
+
+    summary = te.summarize_model_usage(
+        transcript_path=tmp_path / "missing.jsonl",
+        ledger_path=repo_ledger,
+        global_ledger_path=global_ledger,
+        repo=tmp_path,
+    )
+    assert len(summary["models"]) == 1
+    m = summary["models"][0]
+    assert m["calls"] == 2
+    assert m["input_tokens"] == 407
+    assert m["output_tokens"] == 4520
+

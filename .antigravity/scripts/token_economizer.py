@@ -3010,6 +3010,7 @@ def _accumulate_usage_bucket(
 def _collect_ledger_usage(
     ledger_path: Path,
     buckets: dict[tuple[str, str], dict[str, Any]],
+    seen_call_ids: set[str] | None = None,
 ) -> None:
     if not ledger_path.is_file():
         return
@@ -3023,6 +3024,11 @@ def _collect_ledger_usage(
             continue
         if not isinstance(row, dict):
             continue
+        call_id = str(row.get("call_id") or "").strip()
+        if call_id and seen_call_ids is not None:
+            if call_id in seen_call_ids:
+                continue
+            seen_call_ids.add(call_id)
         _accumulate_usage_bucket(
             buckets,
             model=str(row.get("model") or "local"),
@@ -3151,15 +3157,24 @@ def summarize_model_usage(
     *,
     transcript_path: Path | str | None = None,
     ledger_path: Path | str | None = None,
+    global_ledger_path: Path | str | None = None,
     repo: Path | str | None = None,
     brain_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Aggregate input/output tokens per model across Antigravity transcripts and local LLM ledger."""
+    """Aggregate input/output tokens per model across Antigravity transcripts and local LLM ledgers."""
     eff_repo = Path(repo).resolve() if repo else Path.cwd().resolve()
     eff_ledger = Path(ledger_path) if ledger_path else (eff_repo / ".asw" / "state" / "token_usage_ledger.jsonl")
+    eff_global_ledger = (
+        Path(global_ledger_path)
+        if global_ledger_path is not None
+        else (Path.home() / ".gemini" / ".asw-token-usage-ledger.jsonl" if ledger_path is None else None)
+    )
     eff_transcript = Path(transcript_path) if transcript_path is not None else _discover_latest_transcript(brain_root)
     buckets: dict[tuple[str, str], dict[str, Any]] = {}
-    _collect_ledger_usage(eff_ledger, buckets)
+    seen_call_ids: set[str] = set()
+    _collect_ledger_usage(eff_ledger, buckets, seen_call_ids=seen_call_ids)
+    if eff_global_ledger is not None and eff_global_ledger.resolve() != eff_ledger.resolve():
+        _collect_ledger_usage(eff_global_ledger, buckets, seen_call_ids=seen_call_ids)
     if eff_transcript is not None:
         _collect_transcript_model_usage(eff_transcript, buckets)
 

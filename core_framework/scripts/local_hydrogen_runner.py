@@ -430,7 +430,9 @@ def record_token_usage(
     prompt_chars: int = 0,
     output_chars: int = 0,
 ) -> Path:
-    """Append one local LLM token-usage record to .asw/state/token_usage_ledger.jsonl."""
+    """Append one local LLM token-usage record to repo and global ledgers."""
+    import uuid
+
     dest = ledger_path or (Path.cwd() / ".asw" / "state" / "token_usage_ledger.jsonl")
     dest.parent.mkdir(parents=True, exist_ok=True)
     has_exact = isinstance(usage, dict) and (
@@ -446,6 +448,7 @@ def record_token_usage(
         inp = max(0, prompt_chars // 4)
         out = max(0, output_chars // 4)
     entry = {
+        "call_id": uuid.uuid4().hex,
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "backend": "local",
         "model": str(model or "local"),
@@ -454,8 +457,17 @@ def record_token_usage(
         "output_tokens": out,
         "exact": bool(has_exact),
     }
+    line = json.dumps(entry, ensure_ascii=False) + "\n"
     with dest.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        handle.write(line)
+    if ledger_path is None and not os.environ.get("PYTEST_CURRENT_TEST"):
+        global_dest = Path.home() / ".gemini" / ".asw-token-usage-ledger.jsonl"
+        try:
+            global_dest.parent.mkdir(parents=True, exist_ok=True)
+            with global_dest.open("a", encoding="utf-8") as ghandle:
+                ghandle.write(line)
+        except OSError:
+            pass
     return dest
 
 
