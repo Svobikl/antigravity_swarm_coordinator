@@ -3007,28 +3007,43 @@ def _accumulate_usage_bucket(
         bucket["exact"] = False
 
 
+def _parse_ledger_row(
+    raw: str,
+    *,
+    since_ts: str,
+    seen_call_ids: set[str] | None,
+) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    try:
+        row = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(row, dict):
+        return None
+    ts = str(row.get("ts") or "")
+    if since_ts and ts and ts < since_ts:
+        return None
+    call_id = str(row.get("call_id") or "").strip()
+    if call_id and seen_call_ids is not None:
+        if call_id in seen_call_ids:
+            return None
+        seen_call_ids.add(call_id)
+    return row
+
+
 def _collect_ledger_usage(
     ledger_path: Path,
     buckets: dict[tuple[str, str], dict[str, Any]],
     seen_call_ids: set[str] | None = None,
+    since_ts: str = "",
 ) -> None:
     if not ledger_path.is_file():
         return
     for line in ledger_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        raw = line.strip()
-        if not raw:
+        row = _parse_ledger_row(line.strip(), since_ts=since_ts, seen_call_ids=seen_call_ids)
+        if row is None:
             continue
-        try:
-            row = json.loads(raw)
-        except Exception:
-            continue
-        if not isinstance(row, dict):
-            continue
-        call_id = str(row.get("call_id") or "").strip()
-        if call_id and seen_call_ids is not None:
-            if call_id in seen_call_ids:
-                continue
-            seen_call_ids.add(call_id)
         _accumulate_usage_bucket(
             buckets,
             model=str(row.get("model") or "local"),
@@ -3071,13 +3086,10 @@ def _estimate_row_io_tokens(row: dict[str, Any]) -> tuple[int, int]:
     return 0, 0
 
 
-def _collect_transcript_model_usage(
-    transcript_path: Path,
-    buckets: dict[tuple[str, str], dict[str, Any]],
-) -> None:
+def _load_transcript_dicts(transcript_path: Path) -> list[dict[str, Any]]:
     if not transcript_path.is_file():
-        return
-    active_model = "antigravity-main"
+        return []
+    out: list[dict[str, Any]] = []
     for line in transcript_path.read_text(encoding="utf-8", errors="replace").splitlines():
         raw = line.strip()
         if not raw:
@@ -3086,8 +3098,42 @@ def _collect_transcript_model_usage(
             row = json.loads(raw)
         except Exception:
             continue
-        if not isinstance(row, dict):
-            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
+def _find_last_task_start(rows: list[dict[str, Any]]) -> tuple[int, str, str]:
+    """Return (start_index, created_at_ts, active_model_before_task) for the latest USER_INPUT."""
+    active_model = "antigravity-main"
+    last_idx = 0
+    last_ts = ""
+    last_model = active_model
+    for idx, row in enumerate(rows):
+        detected = _extract_settings_model(row)
+        if detected:
+            active_model = detected
+        if str(row.get("type") or "").upper() == "USER_INPUT":
+            last_idx = idx
+            last_ts = str(row.get("created_at") or "")
+            last_model = active_model
+    return last_idx, last_ts, last_model
+
+
+def _collect_transcript_model_usage(
+    transcript_path: Path,
+    buckets: dict[tuple[str, str], dict[str, Any]],
+    *,
+    task_only: bool = False,
+) -> str:
+    """Collect model usage from transcript; returns task_start_ts when task_only=True."""
+    rows = _load_transcript_dicts(transcript_path)
+    if not rows:
+        return ""
+    start_idx, task_ts, active_model = (0, "", "antigravity-main")
+    if task_only:
+        start_idx, task_ts, active_model = _find_last_task_start(rows)
+    for row in rows[start_idx:]:
         detected_model = _extract_settings_model(row)
         if detected_model:
             active_model = detected_model
@@ -3114,6 +3160,22 @@ def _collect_transcript_model_usage(
                 output_tokens=est_out,
                 exact=False,
             )
+    return task_ts
+
+
+def check_compact_nudge(transcript_path: Path | str | None, *, threshold_tokens: int = 300_000) -> str:
+    """Return a non-blocking /compact nudge when total transcript tokens exceed threshold_tokens."""
+    if transcript_path is None:
+        return ""
+    buckets: dict[tuple[str, str], dict[str, Any]] = {}
+    _collect_transcript_model_usage(Path(transcript_path), buckets, task_only=False)
+    total = sum(m["input_tokens"] + m["output_tokens"] for m in buckets.values())
+    if total > int(threshold_tokens):
+        return (
+            f"CONTEXT_COMPACT_RECOMMENDED: Active thread reached ~{format_compact_tokens(total)} tokens "
+            f"(> {format_compact_tokens(threshold_tokens)}). Consider running `/compact` or opening a fresh thread."
+        )
+    return ""
 
 
 def format_compact_tokens(value: int | float) -> str:
@@ -3174,6 +3236,7 @@ def summarize_model_usage(
     global_ledger_path: Path | str | None = None,
     repo: Path | str | None = None,
     brain_root: Path | None = None,
+    scope: str = "session",
 ) -> dict[str, Any]:
     """Aggregate input/output tokens per model across Antigravity transcripts and local LLM ledgers."""
     eff_repo = Path(repo).resolve() if repo else Path.cwd().resolve()
@@ -3184,17 +3247,24 @@ def summarize_model_usage(
         else (Path.home() / ".gemini" / ".asw-token-usage-ledger.jsonl" if ledger_path is None else None)
     )
     eff_transcript = Path(transcript_path) if transcript_path is not None else _discover_latest_transcript(brain_root)
+    norm_scope = str(scope or "session").strip().lower()
+    task_only = norm_scope == "task"
+
     buckets: dict[tuple[str, str], dict[str, Any]] = {}
-    seen_call_ids: set[str] = set()
-    _collect_ledger_usage(eff_ledger, buckets, seen_call_ids=seen_call_ids)
-    if eff_global_ledger is not None and eff_global_ledger.resolve() != eff_ledger.resolve():
-        _collect_ledger_usage(eff_global_ledger, buckets, seen_call_ids=seen_call_ids)
+    task_since_ts = ""
     if eff_transcript is not None:
-        _collect_transcript_model_usage(eff_transcript, buckets)
+        task_since_ts = _collect_transcript_model_usage(eff_transcript, buckets, task_only=task_only)
+
+    seen_call_ids: set[str] = set()
+    since_filter = task_since_ts if task_only else ""
+    _collect_ledger_usage(eff_ledger, buckets, seen_call_ids=seen_call_ids, since_ts=since_filter)
+    if eff_global_ledger is not None and eff_global_ledger.resolve() != eff_ledger.resolve():
+        _collect_ledger_usage(eff_global_ledger, buckets, seen_call_ids=seen_call_ids, since_ts=since_filter)
 
     models = sorted(buckets.values(), key=lambda x: (x["backend"], x["model"]))
-    return {
+    result: dict[str, Any] = {
         "enabled": True,
+        "scope": norm_scope,
         "transcript_path": str(eff_transcript) if eff_transcript is not None else None,
         "models": models,
         "total_input_tokens": sum(m["input_tokens"] for m in models),
@@ -3202,6 +3272,22 @@ def summarize_model_usage(
         "total_output_tokens": sum(m["output_tokens"] for m in models),
         "markdown_table": _format_model_usage_table(models),
     }
+    if norm_scope == "both":
+        task_sub = summarize_model_usage(
+            transcript_path=eff_transcript,
+            ledger_path=eff_ledger,
+            global_ledger_path=eff_global_ledger,
+            repo=eff_repo,
+            brain_root=brain_root,
+            scope="task",
+        )
+        result["last_task"] = {
+            "models": task_sub["models"],
+            "total_input_tokens": task_sub["total_input_tokens"],
+            "total_output_tokens": task_sub["total_output_tokens"],
+            "markdown_table": task_sub["markdown_table"],
+        }
+    return result
 
 
 def _dispatch_cli_action(args: argparse.Namespace, repo: Path) -> dict[str, Any] | int:
@@ -3232,7 +3318,7 @@ def _dispatch_cli_action(args: argparse.Namespace, repo: Path) -> dict[str, Any]
     if args.scan_shortcuts:
         return scan_shortcuts(repo)
     if args.model_usage_report:
-        return summarize_model_usage(transcript_path=args.transcript, repo=repo)
+        return summarize_model_usage(transcript_path=args.transcript, repo=repo, scope=args.scope)
     if args.scorecard:
         return harness_scorecard(repo=repo, state_root=args.state_root)
     if args.fold:
@@ -3267,6 +3353,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scan-shortcuts", action="store_true", help="Scan source files for shortcut/ponytail markers")
     parser.add_argument("--model-usage-report", action="store_true", help="Summarize per-model input/output token usage")
     parser.add_argument("--transcript", type=str, default=None, help="Optional transcript JSONL path for --model-usage-report")
+    parser.add_argument("--scope", choices=["task", "session", "both"], default="both", help="Scope for --model-usage-report")
     parser.add_argument("--repo", type=str, default=None, help="Target repository directory")
     parser.add_argument("--state-root", type=str, default=None, help="Override state root directory")
     parser.add_argument("--output", type=str, default=None, help="Optional JSON output file path")

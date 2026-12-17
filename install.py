@@ -1054,6 +1054,89 @@ def _load_golden_skill_names(repo_root: Path) -> set[str]:
     return {"context-hub"}
 
 
+CORE_SLIM_SKILLS: frozenset[str] = frozenset({
+    "asw",
+    "asw-plan",
+    "asw-start-work",
+    "asw-loop",
+    "asw-debug",
+    "asw-review",
+    "asw-cleanup",
+    "asw-goal",
+    "asw-harness-adapt",
+    "asw-test-gui",
+    "asw-xhigh",
+    "asw-refactor",
+    "swarm-coordinator",
+    "skill-router",
+    "implementation-developer",
+    "validator-build-test-agent",
+    "opposition-reviewer",
+    "completion-auditor",
+    "rtk-token-killer",
+    "obs-memory",
+    "omniroute",
+    "context-hub",
+    "test-driven-development",
+    "systematic-debugging",
+    "playwright-skill",
+    "git-advanced-workflows",
+})
+
+
+def _sync_slim_skill_library(
+    skill_dirs: list[Path],
+    dest_roots: tuple[Path, ...],
+    gemini_dir: Path,
+) -> tuple[int, int]:
+    """Install only CORE_SLIM_SKILLS to active IDE scan dirs and archive the rest to ~/.gemini/skill-library."""
+    active_dirs = [d for d in skill_dirs if d.name in CORE_SLIM_SKILLS]
+    library_dirs = [d for d in skill_dirs if d.name not in CORE_SLIM_SKILLS]
+    active_names = {d.name for d in active_dirs}
+    for d_root in dest_roots:
+        d_root.mkdir(parents=True, exist_ok=True)
+        for existing in list(d_root.iterdir()):
+            if existing.is_dir() and existing.name not in active_names:
+                shutil.rmtree(existing, onerror=_remove_readonly)
+        for s_dir in active_dirs:
+            copy_tree_clean(s_dir, d_root / s_dir.name)
+    lib_root = gemini_dir / "skill-library"
+    lib_root.mkdir(parents=True, exist_ok=True)
+    for s_dir in library_dirs:
+        copy_tree_clean(s_dir, lib_root / s_dir.name)
+    return len(active_dirs), len(library_dirs)
+
+
+def _sync_full_skill_catalog(
+    skill_dirs: list[Path],
+    skill_names: set[str],
+    dest_roots: tuple[Path, ...],
+    gemini_dir: Path,
+    *,
+    clean_skills: bool,
+) -> tuple[int, int]:
+    cleaned = 0
+    for d_root in dest_roots:
+        d_root.mkdir(parents=True, exist_ok=True)
+        if clean_skills and len(skill_names) >= 50:
+            for existing in list(d_root.iterdir()):
+                if existing.is_dir() and existing.name not in skill_names:
+                    backup_dst = (
+                        gemini_dir
+                        / "antigravity-backup"
+                        / "skills-backup"
+                        / d_root.parent.name
+                        / existing.name
+                    )
+                    backup_dst.parent.mkdir(parents=True, exist_ok=True)
+                    copy_tree_clean(existing, backup_dst)
+                    shutil.rmtree(existing, onerror=_remove_readonly)
+                    cleaned += 1
+        for s_dir in skill_dirs:
+            copy_tree_clean(s_dir, d_root / s_dir.name)
+    return len(skill_dirs), cleaned
+
+
 def run_install(
     *,
     repo_root: Path,
@@ -1062,6 +1145,7 @@ def run_install(
     vault_dir: Path | None = None,
     skip_prompt: bool = False,
     skip_skills: bool = False,
+    slim_global_skills: bool = False,
     skip_plugin: bool = False,
     skip_vault: bool = False,
     clean_skills: bool = False,
@@ -1083,6 +1167,7 @@ def run_install(
         "prompt_installed": False,
         "skills_installed": 0,
         "skills_cleaned": 0,
+        "skills_archived_to_library": 0,
         "plugin_installed": False,
         "agents_synced": 0,
         "target_repo_deployed": False,
@@ -1158,28 +1243,17 @@ def run_install(
                 gemini_dir / "antigravity-ide" / "skills",
                 agents_home_dir / "skills",
             )
-            cleaned = 0
-            for d_root in dest_roots:
-                d_root.mkdir(parents=True, exist_ok=True)
-                if clean_skills and len(skill_names) >= 50:
-                    for existing in list(d_root.iterdir()):
-                        if existing.is_dir() and existing.name not in skill_names:
-                            backup_dst = (
-                                gemini_dir
-                                / "antigravity-backup"
-                                / "skills-backup"
-                                / d_root.parent.name
-                                / existing.name
-                            )
-                            backup_dst.parent.mkdir(parents=True, exist_ok=True)
-                            copy_tree_clean(existing, backup_dst)
-                            shutil.rmtree(existing, onerror=_remove_readonly)
-                            cleaned += 1
-                for s_dir in skill_dirs:
-                    copy_tree_clean(s_dir, d_root / s_dir.name)
-
-            summary["skills_installed"] = len(skill_dirs)
-            summary["skills_cleaned"] = cleaned
+            if slim_global_skills:
+                active_cnt, archived_cnt = _sync_slim_skill_library(skill_dirs, dest_roots, gemini_dir)
+                summary["skills_installed"] = active_cnt
+                summary["skills_archived_to_library"] = archived_cnt
+                summary["skills_cleaned"] = 0
+            else:
+                installed_cnt, cleaned = _sync_full_skill_catalog(
+                    skill_dirs, skill_names, dest_roots, gemini_dir, clean_skills=clean_skills
+                )
+                summary["skills_installed"] = installed_cnt
+                summary["skills_cleaned"] = cleaned
 
     # 3. Antigravity Swarm (ASW) Plugin + Claude Opus 5.5 Subagent TOMLs
     if not skip_plugin:
@@ -1493,6 +1567,7 @@ def main() -> int:
     parser.add_argument("--vault-dir", type=Path, default=None, help="Override Obsidian Knowledge Vault directory")
     parser.add_argument("--skip-prompt", action="store_true", help="Skip installing ~/.gemini/GEMINI.md and ~/.agents/AGENTS.md")
     parser.add_argument("--skip-skills", action="store_true", help="Skip installing the 204 curated skills")
+    parser.add_argument("--slim-global-skills", action="store_true", help="Install only <=30 core skills in IDE scan dirs and archive rest to ~/.gemini/skill-library")
     parser.add_argument("--skip-plugin", action="store_true", help="Skip installing the antigravity-swarm plugin")
     parser.add_argument("--skip-vault", action="store_true", help="Skip initializing the local Obsidian Knowledge Vault")
     parser.add_argument("--clean-skills", action="store_true", help="Remove uncurated/duplicate skills from global skill folders")
@@ -1519,6 +1594,7 @@ def main() -> int:
         vault_dir=args.vault_dir,
         skip_prompt=args.skip_prompt,
         skip_skills=args.skip_skills,
+        slim_global_skills=args.slim_global_skills,
         skip_plugin=args.skip_plugin,
         skip_vault=args.skip_vault,
         clean_skills=args.clean_skills,

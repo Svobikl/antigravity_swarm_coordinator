@@ -17,6 +17,7 @@ param (
     [string]$VaultDir = "",
     [switch]$SkipGlobalPrompt,
     [switch]$SkipGlobalSkills,
+    [switch]$SlimGlobalSkills,
     [switch]$SkipPlugin,
     [switch]$SkipVault,
     [switch]$CleanSkills,
@@ -33,6 +34,7 @@ if ($TargetRepoPath -ne "") { $PyArgs += @("--target-repo", $TargetRepoPath) }
 if ($VaultDir -ne "")       { $PyArgs += @("--vault-dir", $VaultDir) }
 if ($SkipGlobalPrompt)      { $PyArgs += "--skip-prompt" }
 if ($SkipGlobalSkills)      { $PyArgs += "--skip-skills" }
+if ($SlimGlobalSkills)      { $PyArgs += "--slim-global-skills" }
 if ($SkipPlugin)            { $PyArgs += "--skip-plugin" }
 if ($SkipVault)             { $PyArgs += "--skip-vault" }
 if ($CleanSkills)           { $PyArgs += "--clean-skills" }

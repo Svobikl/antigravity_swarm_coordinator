@@ -135,7 +135,11 @@ def test_transcript_estimation_without_raw_usage(tmp_path: Path) -> None:
     ]
     transcript.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
 
-    summary = te.summarize_model_usage(transcript_path=transcript, repo=tmp_path)
+    summary = te.summarize_model_usage(
+        transcript_path=transcript,
+        ledger_path=tmp_path / "missing_ledger.jsonl",
+        repo=tmp_path,
+    )
     assert len(summary["models"]) == 1
     entry = summary["models"][0]
     assert entry["model"] == "Gemini 4 Hydrogen (Medium)"
@@ -277,4 +281,104 @@ def test_format_compact_tokens_k_m_b_and_negative(tmp_path: Path) -> None:
     assert "240.5K" in summary["markdown_table"]
     assert "32.5M" in summary["markdown_table"]
     assert "2.8K" in summary["markdown_table"]
+
+
+def test_scope_task_vs_session_and_compact_nudge_300k(tmp_path: Path) -> None:
+    import token_economizer as te
+
+    transcript = tmp_path / "t.jsonl"
+    rows = [
+        {
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "created_at": "2026-12-16T10:00:00Z",
+            "content": "<USER_SETTINGS_CHANGE>Model Selection to Gemini 4 Hydrogen (Medium)</USER_SETTINGS_CHANGE>\nOld task " + ("a" * 4000),
+        },
+        {
+            "step_index": 1,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-12-16T10:00:05Z",
+            "content": "Old answer " + ("b" * 4000),
+        },
+        {
+            "step_index": 2,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "created_at": "2026-12-17T09:00:00Z",
+            "content": "New tiny task",
+        },
+        {
+            "step_index": 3,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-12-17T09:00:02Z",
+            "content": "Short reply",
+        },
+    ]
+    transcript.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(
+        json.dumps({"call_id": "old-1", "ts": "2026-12-16T10:00:02Z", "backend": "local", "model": "qwen3.8-27b", "input_tokens": 500, "output_tokens": 500, "exact": True})
+        + "\n"
+        + json.dumps({"call_id": "new-1", "ts": "2026-12-17T09:00:01Z", "backend": "local", "model": "qwen3.8-27b", "input_tokens": 20, "output_tokens": 10, "exact": True})
+        + "\n",
+        encoding="utf-8",
+    )
+
+    task_res = te.summarize_model_usage(transcript_path=transcript, ledger_path=ledger, repo=tmp_path, scope="task")
+    sess_res = te.summarize_model_usage(transcript_path=transcript, ledger_path=ledger, repo=tmp_path, scope="session")
+    assert task_res["total_input_tokens"] < sess_res["total_input_tokens"]
+    local_task = next(m for m in task_res["models"] if m["backend"] == "local")
+    assert local_task["calls"] == 1
+    assert local_task["input_tokens"] == 20
+
+    # Compact nudge: silent below 300K, active above 300K
+    assert te.check_compact_nudge(transcript, threshold_tokens=300_000) == ""
+    nudge = te.check_compact_nudge(transcript, threshold_tokens=100)
+    assert "/compact" in nudge
+
+
+def test_gemini_md_budget_and_invariants() -> None:
+    gemini_path = REPO_ROOT / "global_entrypoint" / "GEMINI.md"
+    raw = gemini_path.read_text(encoding="utf-8")
+    assert len(raw.encode("utf-8")) <= 6500, f"GEMINI.md too large: {len(raw.encode('utf-8'))} bytes"
+    for required in (
+        "Zero Heuristic Substitution",
+        "local_hydrogen_runner.py",
+        "FALLBACK_TO_HYDROGEN",
+        "Golden Reference & End-to-End Decision Parity Gate",
+        "Mandatory Rendered DOM & Shadow-Root Zero-Error-Card Gate",
+        "BLOCKED_ON_HARDWARE_AUTH",
+    ):
+        assert required in raw
+
+
+def test_slim_global_skills_installer_option(tmp_path: Path) -> None:
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    import install as install_mod
+
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    res = install_mod.run_install(
+        repo_root=REPO_ROOT,
+        home_dir=fake_home,
+        skip_prompt=True,
+        skip_skills=False,
+        slim_global_skills=True,
+        skip_plugin=True,
+        skip_vault=True,
+        skip_rtk=True,
+        skip_chub=True,
+        skip_rea=True,
+        skip_ast_metrics=True,
+        install_laya=False,
+    )
+    assert res["skills_installed"] <= 30
+    assert res["skills_archived_to_library"] > 100
+    assert (fake_home / ".gemini" / "config" / "skills" / "swarm-coordinator" / "SKILL.md").is_file()
+    assert (fake_home / ".gemini" / "skill-library").is_dir()
 
