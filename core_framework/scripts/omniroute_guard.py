@@ -1542,10 +1542,10 @@ def redact_payload_secrets(text: str) -> str:
 scrub_secrets_for_external_review = redact_payload_secrets
 
 
-def _load_local_hydrogen_config() -> dict[str, Any]:
-    """Load local_hydrogen_auto and local_llm_urls from layered decision_config.json files."""
+def _load_local_helium_config() -> dict[str, Any]:
+    """Load local_helium_auto and local_llm_urls from layered decision_config.json files."""
     cfg: dict[str, Any] = {
-        "local_hydrogen_auto": True,
+        "local_helium_auto": True,
         "local_llm_urls": [],
     }
     candidates = [
@@ -1567,8 +1567,8 @@ def _load_local_hydrogen_config() -> dict[str, Any]:
             try:
                 loaded = json.loads(c.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
-                    if "local_hydrogen_auto" in loaded:
-                        cfg["local_hydrogen_auto"] = bool(loaded["local_hydrogen_auto"])
+                    if "local_helium_auto" in loaded:
+                        cfg["local_helium_auto"] = bool(loaded["local_helium_auto"])
                     if isinstance(loaded.get("local_llm_urls"), list):
                         cfg["local_llm_urls"] = [str(u).strip() for u in loaded["local_llm_urls"] if str(u).strip()]
             except (OSError, json.JSONDecodeError):
@@ -1604,44 +1604,22 @@ def _normalize_openai_base_url(cleaned_url: str) -> str:
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, norm_path, "", ""))
 
 
-def resolve_local_hydrogen_target(
-    *,
-    auto_enabled: bool | None = None,
-    custom_urls: list[str] | tuple[str, ...] | str | None = None,
-    timeout: float = 0.35,
-    targets: tuple[tuple[str, str, str], ...] | None = None,
-    dns_resolver: Any | None = None,
-    config: dict[str, Any] | None = None,
-    strict_urls: bool = False,
-) -> dict[str, Any]:
-    """Resolve active local OpenAI-compatible Hydrogen target or deterministic Gemini 4 Hydrogen fallback."""
-    cfg = _load_local_hydrogen_config() if config is None else dict(config)
+def _is_local_helium_auto_enabled(auto_enabled: bool | None, cfg: dict[str, Any]) -> bool:
     if auto_enabled is not None:
-        is_auto_enabled = bool(auto_enabled)
-    else:
-        env_auto = os.environ.get("ASW_LOCAL_HYDROGEN_AUTO")
-        if env_auto is not None and env_auto.strip():
-            s = env_auto.strip().lower()
-            is_auto_enabled = s not in ("0", "false", "no", "off", "disabled")
-        else:
-            is_auto_enabled = bool(cfg.get("local_hydrogen_auto", True))
+        return bool(auto_enabled)
+    env_auto = os.environ.get("ASW_LOCAL_HELIUM_AUTO")
+    if env_auto is not None and env_auto.strip():
+        return env_auto.strip().lower() not in ("0", "false", "no", "off", "disabled")
+    return bool(cfg.get("local_helium_auto", True))
 
-    if not is_auto_enabled:
-        return {
-            "active": False,
-            "status": "LOCAL_HYDROGEN_DISABLED",
-            "endpoint": None,
-            "model": None,
-            "models": [],
-            "server": None,
-            "fallback_model": "gemini-4-hydrogen",
-            "fallback_subagent_model": "flash",
-            "reason": "disabled_by_config",
-            "payload_bytes_sent": 0,
-            "running_servers": [],
-            "rejected_urls": [],
-        }
 
+def _build_helium_probe_items(
+    custom_urls: list[str] | tuple[str, ...] | str | None,
+    cfg: dict[str, Any],
+    targets: tuple[tuple[str, str, str], ...] | None,
+    dns_resolver: Any | None,
+    strict_urls: bool,
+) -> tuple[list[tuple[str, str, str, str | None]], list[dict[str, str]]]:
     ordered_urls: list[str] = []
     for candidate in (
         _parse_local_llm_urls(custom_urls)
@@ -1679,6 +1657,41 @@ def resolve_local_hydrogen_target(
         validate_omniroute_endpoint(base_url)
         probe_items.append((name, probe_url, base_url, None))
 
+    return probe_items, rejected_urls
+
+
+def resolve_local_helium_target(
+    *,
+    auto_enabled: bool | None = None,
+    custom_urls: list[str] | tuple[str, ...] | str | None = None,
+    timeout: float = 0.35,
+    targets: tuple[tuple[str, str, str], ...] | None = None,
+    dns_resolver: Any | None = None,
+    config: dict[str, Any] | None = None,
+    strict_urls: bool = False,
+) -> dict[str, Any]:
+    """Resolve active local OpenAI-compatible Helium target or deterministic Gemini 4 Helium fallback."""
+    cfg = _load_local_helium_config() if config is None else dict(config)
+    if not _is_local_helium_auto_enabled(auto_enabled, cfg):
+        return {
+            "active": False,
+            "status": "LOCAL_HELIUM_DISABLED",
+            "endpoint": None,
+            "model": None,
+            "models": [],
+            "server": None,
+            "fallback_model": "gemini-4-helium",
+            "fallback_subagent_model": "flash",
+            "reason": "disabled_by_config",
+            "payload_bytes_sent": 0,
+            "running_servers": [],
+            "rejected_urls": [],
+        }
+
+    probe_items, rejected_urls = _build_helium_probe_items(
+        custom_urls, cfg, targets, dns_resolver, strict_urls
+    )
+
     def _probe_one(item: tuple[str, str, str, str | None]) -> dict[str, Any]:
         name, connect_url, base_url, host_header = item
         online, models = _probe_url_zero_payload(connect_url, timeout=timeout, host_header=host_header)
@@ -1701,12 +1714,12 @@ def resolve_local_hydrogen_target(
     if chosen is not None:
         return {
             "active": True,
-            "status": "LOCAL_HYDROGEN_ACTIVE",
+            "status": "LOCAL_HELIUM_ACTIVE",
             "endpoint": chosen["endpoint"],
             "model": chosen["models"][0],
             "models": list(chosen["models"]),
             "server": chosen["name"],
-            "fallback_model": "gemini-4-hydrogen",
+            "fallback_model": "gemini-4-helium",
             "fallback_subagent_model": "flash",
             "reason": "local_server_detected",
             "payload_bytes_sent": 0,
@@ -1716,12 +1729,12 @@ def resolve_local_hydrogen_target(
 
     return {
         "active": False,
-        "status": "LOCAL_HYDROGEN_FALLBACK",
+        "status": "LOCAL_HELIUM_FALLBACK",
         "endpoint": None,
         "model": None,
         "models": [],
         "server": None,
-        "fallback_model": "gemini-4-hydrogen",
+        "fallback_model": "gemini-4-helium",
         "fallback_subagent_model": "flash",
         "reason": "no_models_loaded" if running else "no_local_server_online",
         "payload_bytes_sent": 0,
@@ -1813,7 +1826,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--consent-prompt", action="store_true", help="Emit 3-way OmniRoute consent prompt.")
     parser.add_argument("--probe", action="store_true", help="Probe local loopback /v1/models with 0 payload bytes.")
     parser.add_argument("--discover-local", action="store_true", help="Auto-discover running local LLM servers on 127.0.0.1 with 0 payload bytes.")
-    parser.add_argument("--resolve-hydrogen", action="store_true", help="Resolve active local Hydrogen LLM target or Gemini 4 Hydrogen fallback.")
+    parser.add_argument("--resolve-helium", action="store_true", help="Resolve active local Helium LLM target or Gemini 4 Helium fallback.")
     parser.add_argument("--custom-local-url", default=None, help="Validate and probe a user-supplied custom local/LAN LLM endpoint.")
     parser.add_argument("--record-consent", action="store_true", help="Record task-scoped user consent decision.")
     parser.add_argument("--security-check", action="store_true", help="Audit .env/config/endpoint security rules.")
@@ -1854,8 +1867,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(res, indent=2))
             return 0
 
-        if args.resolve_hydrogen:
-            res = resolve_local_hydrogen_target()
+        if args.resolve_helium:
+            res = resolve_local_helium_target()
             print(json.dumps(res, indent=2))
             return 0
 

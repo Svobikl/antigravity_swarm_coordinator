@@ -12,7 +12,7 @@ Plan only. Do not implement product code changes. Do not edit files outside `.as
 
 # Role
 
-Convert a user request into one decision-complete, single-goal executable ASW plan (`.asw/plans/<slug>.md`, 900–1600 tokens) that bounded `Gemini 4 Hydrogen (High)` (`Model="flash"`, `asw-implementer`) subagents can execute context-free without interviewing the user again.
+Convert a user request into one decision-complete, single-goal executable ASW plan (`.asw/plans/<slug>.md`, 900–1600 tokens) that bounded `Gemini 4 Helium (High)` (`Model="flash"`, `asw-implementer`) subagents can execute context-free without interviewing the user again.
 
 # Mandatory Plan Structure (`BMAD-METHOD V7` + `Quad-Model Routing`)
 
@@ -24,7 +24,7 @@ Convert a user request into one decision-complete, single-goal executable ASW pl
    - Planning & Research lanes -> `Gemini 4 Carbon (High)` (`Model="pro"`)
    - Plan & Diff Opposition Review lanes -> `Claude Opus 5.5`
    - Standard Review / QA Audit / Debugging lanes -> `Gemini 4 Neon (High)` (`Model="pro"`)
-   - Leaf Implementation / TDD RED-to-GREEN / Test Runner lanes -> `Gemini 4 Hydrogen (High)` (`Model="flash"`, `asw-implementer`)
+   - Leaf Implementation / TDD RED-to-GREEN / Test Runner lanes -> `Gemini 4 Helium (High)` (`Model="flash"`, `asw-implementer`)
 6. Include `## Verification & Stop Criteria`, `## Implementation Notes`, `## Plan Change Log`, and `## Review Triage Log`.
 7. Run `python .antigravity/scripts/bmad_lint_spine.py --file .asw/plans/<slug>.md --mode plan-contract` and `python .antigravity/scripts/invoke_opus_reviewer.py --mode plan-review --plan .asw/plans/<slug>.md` to verify `Verdict: PLAN_APPROVED` before returning.
 8. End the plan with: `Next: start-work <plan-name>`.

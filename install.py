@@ -1137,6 +1137,37 @@ def _sync_full_skill_catalog(
     return len(skill_dirs), cleaned
 
 
+def _install_global_runtime_scripts(repo_root: Path, gemini_dir: Path) -> dict[str, bool]:
+    """Deploy core runtime Python scripts into ~/.gemini/scripts and prune stale legacy runners."""
+    results: dict[str, bool] = {}
+    scripts_dir = gemini_dir / "scripts"
+    script_specs = (
+        ("decision_router_installed", "decision_router.py"),
+        ("token_economizer_installed", "token_economizer.py"),
+        ("omniroute_guard_installed", "omniroute_guard.py"),
+        ("local_helium_runner_installed", "local_helium_runner.py"),
+    )
+    for summary_key, filename in script_specs:
+        dest = scripts_dir / filename
+        src = repo_root / ".antigravity" / "scripts" / filename
+        if not src.is_file():
+            src = repo_root / "core_framework" / "scripts" / filename
+        if src.is_file():
+            scripts_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            results[summary_key] = True
+        else:
+            results[summary_key] = dest.is_file()
+
+    stale_lhr = scripts_dir / ("local_" + "hydr" + "ogen_runner.py")
+    if stale_lhr.is_file() or stale_lhr.is_symlink():
+        try:
+            stale_lhr.unlink()
+        except OSError:
+            pass
+    return results
+
+
 def run_install(
     *,
     repo_root: Path,
@@ -1194,7 +1225,7 @@ def run_install(
         "decision_model_enabled": not disable_decision_model,
         "token_economizer_installed": False,
         "omniroute_guard_installed": False,
-        "local_hydrogen_runner_installed": False,
+        "local_helium_runner_installed": False,
         "laya_sdk_installed": False,
     }
 
@@ -1464,7 +1495,7 @@ def run_install(
         "preferred_checkpoint": "multilingual",
         "compact_question_schema": True,
         "use_local_snapshot_fastload": True,
-        "local_hydrogen_auto": True,
+        "local_helium_auto": True,
         "local_llm_urls": [],
     }
     for src_cfg_cand in (
@@ -1491,50 +1522,12 @@ def run_install(
         (resolved_target / ".antigravity" / "decision_config.json").write_text(cfg_json, encoding="utf-8", newline="\n")
     summary["decision_model_enabled"] = not disable_decision_model
 
+    summary.update(_install_global_runtime_scripts(repo_root, gemini_dir))
+
     dr_dest = gemini_dir / "scripts" / "decision_router.py"
     dr_src = repo_root / ".antigravity" / "scripts" / "decision_router.py"
     if not dr_src.is_file():
         dr_src = repo_root / "core_framework" / "scripts" / "decision_router.py"
-
-    if dr_src.is_file():
-        (gemini_dir / "scripts").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(dr_src, dr_dest)
-        summary["decision_router_installed"] = True
-    elif dr_dest.is_file():
-        summary["decision_router_installed"] = True
-
-    te_dest = gemini_dir / "scripts" / "token_economizer.py"
-    te_src = repo_root / ".antigravity" / "scripts" / "token_economizer.py"
-    if not te_src.is_file():
-        te_src = repo_root / "core_framework" / "scripts" / "token_economizer.py"
-    if te_src.is_file():
-        (gemini_dir / "scripts").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(te_src, te_dest)
-        summary["token_economizer_installed"] = True
-    elif te_dest.is_file():
-        summary["token_economizer_installed"] = True
-
-    og_dest = gemini_dir / "scripts" / "omniroute_guard.py"
-    og_src = repo_root / ".antigravity" / "scripts" / "omniroute_guard.py"
-    if not og_src.is_file():
-        og_src = repo_root / "core_framework" / "scripts" / "omniroute_guard.py"
-    if og_src.is_file():
-        (gemini_dir / "scripts").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(og_src, og_dest)
-        summary["omniroute_guard_installed"] = True
-    elif og_dest.is_file():
-        summary["omniroute_guard_installed"] = True
-
-    lhr_dest = gemini_dir / "scripts" / "local_hydrogen_runner.py"
-    lhr_src = repo_root / ".antigravity" / "scripts" / "local_hydrogen_runner.py"
-    if not lhr_src.is_file():
-        lhr_src = repo_root / "core_framework" / "scripts" / "local_hydrogen_runner.py"
-    if lhr_src.is_file():
-        (gemini_dir / "scripts").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(lhr_src, lhr_dest)
-        summary["local_hydrogen_runner_installed"] = True
-    elif lhr_dest.is_file():
-        summary["local_hydrogen_runner_installed"] = True
 
     try:
         dr_spec = importlib.util.spec_from_file_location(

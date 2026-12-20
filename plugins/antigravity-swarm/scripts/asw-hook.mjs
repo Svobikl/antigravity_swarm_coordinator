@@ -196,11 +196,11 @@ function resolveDecisionRouter(repoDir) {
     join(homedir(), ".gemini", "scripts", "decision_router.py"),
     join(homedir(), ".gemini", ".antigravity", "scripts", "decision_router.py"),
   ].filter(Boolean);
-  return pickFreshestCandidate(candidates, ["compute_effort_and_topology", "resolve_hydrogen_backend"]);
+  return pickFreshestCandidate(candidates, ["compute_effort_and_topology", "resolve_helium_backend"]);
 }
 
-function isLocalHydrogenAutoEnabled(repoDir) {
-  const envVal = process.env.ASW_LOCAL_HYDROGEN_AUTO;
+function isLocalHeliumAutoEnabled(repoDir) {
+  const envVal = process.env.ASW_LOCAL_HELIUM_AUTO;
   if (envVal !== undefined && String(envVal).trim()) {
     const s = String(envVal).trim().toLowerCase();
     if (s === "0" || s === "false" || s === "no" || s === "off" || s === "disabled") return false;
@@ -217,8 +217,8 @@ function isLocalHydrogenAutoEnabled(repoDir) {
     if (existsSync(cp)) {
       try {
         const parsed = JSON.parse(readFileSync(cp, "utf8"));
-        if (typeof parsed?.local_hydrogen_auto === "boolean") {
-          return parsed.local_hydrogen_auto;
+        if (typeof parsed?.local_helium_auto === "boolean") {
+          return parsed.local_helium_auto;
         }
       } catch {
         // continue
@@ -228,30 +228,30 @@ function isLocalHydrogenAutoEnabled(repoDir) {
   return true;
 }
 
-function hasExplicitLocalHydrogenOptIn() {
-  const envVal = process.env.ASW_LOCAL_HYDROGEN_AUTO;
+function hasExplicitLocalHeliumOptIn() {
+  const envVal = process.env.ASW_LOCAL_HELIUM_AUTO;
   if (envVal === undefined) return false;
   const s = String(envVal).trim().toLowerCase();
   return s === "1" || s === "true" || s === "yes" || s === "on";
 }
 
-function resolveLocalHydrogenRunnerCmd(repoDir) {
-  const localRunner = repoDir ? join(repoDir, ".antigravity", "scripts", "local_hydrogen_runner.py") : "";
+function resolveLocalHeliumRunnerCmd(repoDir) {
+  const localRunner = repoDir ? join(repoDir, ".antigravity", "scripts", "local_helium_runner.py") : "";
   if (localRunner && existsSync(localRunner)) {
-    return ".antigravity/scripts/local_hydrogen_runner.py";
+    return ".antigravity/scripts/local_helium_runner.py";
   }
-  const globalRunner = join(homedir(), ".gemini", "scripts", "local_hydrogen_runner.py");
+  const globalRunner = join(homedir(), ".gemini", "scripts", "local_helium_runner.py");
   if (existsSync(globalRunner)) {
     return globalRunner;
   }
-  return ".antigravity/scripts/local_hydrogen_runner.py";
+  return ".antigravity/scripts/local_helium_runner.py";
 }
 
-export function buildLocalHydrogenDirective(hb, repoDir = "") {
+export function buildLocalHeliumDirective(hb, repoDir = "") {
   if (!hb || typeof hb !== "object") return "";
   const status = String(hb.status ?? "").trim();
-  if (status === "LOCAL_HYDROGEN_DISABLED" || status === "DISABLED") return "";
-  if (hb.active === true && status === "LOCAL_HYDROGEN_ACTIVE") {
+  if (status === "LOCAL_HELIUM_DISABLED" || status === "DISABLED") return "";
+  if (hb.active === true && status === "LOCAL_HELIUM_ACTIVE") {
     const sanitizeToken = (val) =>
       String(val ?? "")
         .replace(/[\x00-\x1f\x7f`$;&|'"\\\s]+/g, "")
@@ -259,24 +259,24 @@ export function buildLocalHydrogenDirective(hb, repoDir = "") {
     const ep = sanitizeToken(hb.endpoint);
     const model = sanitizeToken(hb.model);
     if (!ep || !model) return "";
-    const runnerCmd = resolveLocalHydrogenRunnerCmd(repoDir);
+    const runnerCmd = resolveLocalHeliumRunnerCmd(repoDir);
     return [
-      `LOCAL_HYDROGEN_ACTIVE (endpoint=${ep} | model=${model}):`,
-      `- Run Hydrogen tasks via \`python ${runnerCmd} --endpoint "${ep}" --model "${model}" --task "<prompt>" --json\`.`,
-      `- On \`FALLBACK_TO_HYDROGEN\`, immediately retry via \`invoke_subagent(..., Model="flash")\`.`,
+      `LOCAL_HELIUM_ACTIVE (endpoint=${ep} | model=${model}):`,
+      `- Run Helium tasks via \`python ${runnerCmd} --endpoint "${ep}" --model "${model}" --task "<prompt>" --json\`.`,
+      `- On \`FALLBACK_TO_HELIUM\`, immediately retry via \`invoke_subagent(..., Model="flash")\`.`,
     ].join("\n");
   }
-  if (status === "LOCAL_HYDROGEN_FALLBACK" || hb.active === false) {
+  if (status === "LOCAL_HELIUM_FALLBACK" || hb.active === false) {
     return [
-      `LOCAL_HYDROGEN_FALLBACK: gemini-4-hydrogen (flash).`,
-      `- No local LLM server responded; dispatch Hydrogen tasks via \`invoke_subagent(..., Model="flash")\`.`,
+      `LOCAL_HELIUM_FALLBACK: gemini-4-helium (flash).`,
+      `- No local LLM server responded; dispatch Helium tasks via \`invoke_subagent(..., Model="flash")\`.`,
     ].join("\n");
   }
   return "";
 }
 
-function querySessionStartLocalHydrogen(repoDir) {
-  if (!isDecisionModelEnabled(repoDir) || !isLocalHydrogenAutoEnabled(repoDir)) return "";
+function querySessionStartLocalHelium(repoDir) {
+  if (!isDecisionModelEnabled(repoDir) || !isLocalHeliumAutoEnabled(repoDir)) return "";
   const routerPath = resolveDecisionRouter(repoDir);
   if (!routerPath) return "";
   try {
@@ -294,7 +294,7 @@ function querySessionStartLocalHydrogen(repoDir) {
     if (res.status === 0 && res.stdout) {
       const parsed = JSON.parse(res.stdout);
       if (parsed?.enabled === false || parsed?.status === "disabled") return "";
-      return buildLocalHydrogenDirective(parsed?.hydrogen_backend);
+      return buildLocalHeliumDirective(parsed?.helium_backend);
     }
   } catch {
     return "";
@@ -482,11 +482,11 @@ const PLAN_DIRECTIVE = `ASW PLAN MODE ENABLED! (Adaptive Plan Mode | C0_NANO..C3
 
 Convert the request into a decision-complete plan following the routed effort profile.
 - Ground the plan in this repository before asking questions.
-- Delegate web or doc lookups to \`asw-librarian\` (Hydrogen Low, \`Model="flash"\`); reserve Carbon High for \`C3_FRONTIER\` or \`asw-xhigh\`.
+- Delegate web or doc lookups to \`asw-librarian\` (Helium Low, \`Model="flash"\`); reserve Carbon High for \`C3_FRONTIER\` or \`asw-xhigh\`.
 - Start with \`## User Intent & Anti-Shortcut Contract\`: verbatim \`REQ-1..N\`, Authoritative Source of Truth, Forbidden Shortcuts.
 - Enforce Zero Heuristic Substitution: never replace trained models, math specs, or real APIs with heuristic or synthetic fallbacks.
 - Follow routed tiers: \`C0_NANO\`/\`C1_LIGHT\` inline compact, \`C2_STANDARD\` on Gemini 4 Neon (High), \`C3_FRONTIER\`/\`asw-xhigh\` on Carbon High + Claude Opus 5.5.
-- Run standard reviews or coordination on Gemini 4 Neon (High); run coding and TDD on Gemini 4 Hydrogen (High).
+- Run standard reviews or coordination on Gemini 4 Neon (High); run coding and TDD on Gemini 4 Helium (High).
 - Write \`.asw/plans/<slug>.md\` with \`## TL;DR\`, \`<!-- <frozen-after-approval> -->\`, Intent/Boundaries, \`## I/O & Edge-Case Matrix\`, \`<!-- </frozen-after-approval> -->\`.
 - Include \`## Code Map\`, \`## Execution Tasks\` (\`- [ ]\`), \`## Plan Change Log\`, and \`## Review Triage Log\`.
 - Keep single goal (900-1600 tokens); move secondary work to \`.asw/plans/deferred-work.md\`.
@@ -498,15 +498,15 @@ Convert the request into a decision-complete plan following the routed effort pr
 const GOAL_DIRECTIVE = `ASW GOAL MODE ENABLED! (Adaptive Effort Routing | Default: C3_FRONTIER)
 
 - Preserve objective across turns with Zero Heuristic Substitution and \`User Intent & Anti-Shortcut Contract\`.
-- Delegate web/doc lookups to \`asw-librarian\` (Hydrogen Low, \`Model="flash"\`); use Gemini 4 Carbon (High) only for \`C3_FRONTIER\` planning.
+- Delegate web/doc lookups to \`asw-librarian\` (Helium Low, \`Model="flash"\`); use Gemini 4 Carbon (High) only for \`C3_FRONTIER\` planning.
 - Use Gemini 4 Neon (High) (\`Model="pro"\`) for standard reviews and orchestration; use Claude Opus 5.5 for \`C3_FRONTIER\` opposition.
-- Dispatch Gemini 4 Hydrogen (High) (\`Model="flash"\`) for leaf coding, TDD, and routine tasks.
+- Dispatch Gemini 4 Helium (High) (\`Model="flash"\`) for leaf coding, TDD, and routine tasks.
 - Define success criteria and Forbidden Shortcuts before coding.
 - Verify L1 Static/Build, L2 happy/negative/parity tests, and L3 real-surface execution per criterion.
 - Track blockers, retries, cleanup receipts, Prompt-to-Code Traceability Matrix, and completion audits.
 - Mark complete only at 100% \`- [x]\` with current runtime evidence.`;
 
-const START_WORK_DIRECTIVE = `ASW START-WORK MODE ENABLED! (QA: Gemini 4 Neon High -> Workers: Gemini 4 Hydrogen High)
+const START_WORK_DIRECTIVE = `ASW START-WORK MODE ENABLED! (QA: Gemini 4 Neon High -> Workers: Gemini 4 Helium High)
 
 Execute an ASW plan until 100% of top-level checkboxes (\`- [x]\`) complete.
 - Select the named plan, or the single active plan under \`.asw/plans\`.
@@ -515,12 +515,12 @@ Execute an ASW plan until 100% of top-level checkboxes (\`- [x]\`) complete.
 - Reuse Ladder (6 rungs): 1 reuse, 2 compose, 3 extend, 4 extract, 5 temporary \`# shortcut: <cap>, <trigger>\`, 6 rewrite.
 - Default \`git\`, \`pytest\`, and inspection commands to \`rtk\` (rtk-token-killer), skipping \`rtk tree\` on Windows.
 - Leaf subagents (asw-implementer, asw-explorer, asw-reviewer) emit external receipts <= 250 tokens; internal \`<thought>\` stays unconstrained.
-- Dispatch Gemini 4 Hydrogen (High) (Model="flash") for coding/TDD, Gemini 4 Neon (High) (Model="pro") for debugging/QA, Claude Opus 5.5 for opposition review.
+- Dispatch Gemini 4 Helium (High) (Model="flash") for coding/TDD, Gemini 4 Neon (High) (Model="pro") for debugging/QA, Claude Opus 5.5 for opposition review.
 - Capture L1 build, L2 RED-to-GREEN happy/negative/parity tests, L3 real-surface proof, and cleanup before checking \`- [x]\`.
 - Store state in \`.asw/start-work/\`; never stop with open \`- [ ]\` items unless externally blocked.
 - At 100% \`- [x]\`, print \`ORCHESTRATION COMPLETE\` with plan, Traceability Matrix, L1-L3 commands, artifacts, and cleanup.`;
 
-const CLEANUP_DIRECTIVE = `ASW CLEANUP MODE ENABLED! (Gemini 4 Hydrogen High)
+const CLEANUP_DIRECTIVE = `ASW CLEANUP MODE ENABLED! (Gemini 4 Helium High)
 
 Remove AI clutter while preserving exact behavior.
 - Bound scope to named files or branch diff.
@@ -532,7 +532,7 @@ const LOOP_DIRECTIVE = `ASW LOOP MODE ENABLED! (Adaptive: C0_NANO..C3_FRONTIER |
 
 Ship the outcome end-to-end through Antigravity CLI surfaces following the routed effort profile.
 - Draft \`User Intent & Anti-Shortcut Contract\` per routed profile; reserve Gemini 4 Carbon (High) for \`C3_FRONTIER\` or \`asw-xhigh\`.
-- Delegate external web/doc lookups to \`asw-librarian\` (Hydrogen Low, \`Model="flash"\`).
+- Delegate external web/doc lookups to \`asw-librarian\` (Helium Low, \`Model="flash"\`).
 - Enforce Zero Heuristic Substitution & Golden Reference End-to-End Decision Parity: never substitute heuristic logits, catch-alls, or gate bypasses.
 - Reuse Ladder (6 rungs): 1 reuse, 2 compose, 3 extend, 4 extract, 5 temporary \`# shortcut: <cap>, <trigger>\`, 6 rewrite.
 - Verify reference-vs-target pipeline parity across normal execution, boundary vetoes, and termination lifecycles.
@@ -542,7 +542,7 @@ Ship the outcome end-to-end through Antigravity CLI surfaces following the route
 - Write failing RED tests (happy, parity, negative/edge; never tautological \`is not None\`) before coding.
 - Default \`git\`, \`pytest\`, \`read -l aggressive\`, \`find\`, \`json\` to \`rtk\` (rtk-token-killer), skipping \`rtk tree\` on Windows (win32).
 - Leaf subagents (asw-implementer, asw-explorer, asw-reviewer) emit external receipts <= 250 tokens; internal \`<thought>\` stays unconstrained.
-- Implement minimal GREEN code on Gemini 4 Hydrogen (High) (Model="flash").
+- Implement minimal GREEN code on Gemini 4 Helium (High) (Model="flash").
 - Verify Layer 3 real surface via CLI, tmux, HTTP, browser, or GUI; capture artifacts, cleanup, and Traceability Matrix.
 - Run \`python .antigravity/scripts/invoke_opus_reviewer.py --mode diff-review --files "<changed_files>" --plan ".asw/plans/<slug>.md"\`; avoid PowerShell \`>\`/\`>>\` or unconfirmed \`Remove-Item\`.
 - If Claude Opus 5.5 credits exhaust, \`invoke_opus_reviewer.py\` + Gemini 4 Neon (High) serve as fallback gate.
@@ -572,7 +572,7 @@ const CONSULTATION_DIRECTIVE = `ASW CONSULTATION / MODE 1 ENABLED! (Gemini 4 Car
 - Answer directly using verified repository context.
 - Stay read-only: never edit files, write plans, or trigger coding/browser flows unless asked.`;
 
-const TEST_GUI_DIRECTIVE = `ASW TEST-GUI MODE ENABLED! (Exec: Gemini 4 Hydrogen High -> Audit: Claude Opus 5.5 / Neon High)
+const TEST_GUI_DIRECTIVE = `ASW TEST-GUI MODE ENABLED! (Exec: Gemini 4 Helium High -> Audit: Claude Opus 5.5 / Neon High)
 
 Run physical GUI/runtime verification on the live surface; mocks never suffice.
 - Web: start server; run Playwright or \`python .antigravity/scripts/run_gui_test.py --mode web --start-cmd "<cmd>" --url "http://127.0.0.1:<port>" --assert-text "<expected>" --assert-selector "<selector>" --screenshot ".asw/evidence/gui-screenshot.png" --output ".asw/evidence/gui-test-report.md"\`.
@@ -667,8 +667,8 @@ export function buildEffortRoutingDirective(route, options = {}) {
   const profile = isXhigh ? "C3_FRONTIER" : String(er?.profile ?? "C2_STANDARD");
   const topology = isXhigh ? "full_quad_frontier" : String(er?.topology ?? "lean_quad_swarm");
   const modelTier = isXhigh
-    ? "Gemini 4 Carbon (High) + Gemini 4 Hydrogen (High) + Claude Opus 5.5"
-    : String(er?.executor_tier ?? "Gemini 4 Hydrogen (High)");
+    ? "Gemini 4 Carbon (High) + Gemini 4 Helium (High) + Claude Opus 5.5"
+    : String(er?.executor_tier ?? "Gemini 4 Helium (High)");
   const effortLevel = isXhigh ? "xhigh" : String(er?.effort_level ?? "high");
   const codDirective = isXhigh
     ? "Full frontier reasoning."
@@ -788,18 +788,18 @@ export function directiveFor(prompt, payload = {}, repoDir = "") {
     (isClarifyEligibleCmd || autoRouterOptIn);
 
   const effortBlock = buildEffortRoutingDirective(route, { isXhigh: hasXhigh });
-  const localHydrogenBlock =
+  const localHeliumBlock =
     base &&
     route &&
     route.enabled !== false &&
-    isLocalHydrogenAutoEnabled(repoDir)
-      ? buildLocalHydrogenDirective(route.hydrogen_backend, repoDir)
+    isLocalHeliumAutoEnabled(repoDir)
+      ? buildLocalHeliumDirective(route.helium_backend, repoDir)
       : "";
 
   const sections = [];
   if (base) sections.push(base);
   if (effortBlock && sections.length > 0) sections.push(effortBlock);
-  if (localHydrogenBlock && sections.length > 0) sections.push(localHydrogenBlock);
+  if (localHeliumBlock && sections.length > 0) sections.push(localHeliumBlock);
   if (wantsClarifyGate) sections.push(buildClarifyGateDirective(route));
   if (wantsReaGate) sections.push(buildReaGateDirective(route));
   if (hasExplicitTestGui || wantsAutoGui) sections.push(TEST_GUI_DIRECTIVE);
@@ -1244,10 +1244,10 @@ if (isMain) {
           steps.push({ systemMessage: { systemMessage: rendered } });
         }
       }
-      if (teEnabled || hasExplicitLocalHydrogenOptIn()) {
-        const localHydro = querySessionStartLocalHydrogen(repoDir);
-        if (localHydro) {
-          steps.push({ systemMessage: { systemMessage: localHydro } });
+      if (teEnabled || hasExplicitLocalHeliumOptIn()) {
+        const localHelium = querySessionStartLocalHelium(repoDir);
+        if (localHelium) {
+          steps.push({ systemMessage: { systemMessage: localHelium } });
         }
       }
       process.stdout.write(steps.length > 0 ? JSON.stringify({ injectSteps: steps }) : "{}");

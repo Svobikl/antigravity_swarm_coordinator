@@ -34,7 +34,7 @@ DEFAULT_DECISION_CONFIG: dict[str, object] = {
     "compact_question_schema": True,
     "use_local_snapshot_fastload": True,
     "adaptive_effort_enabled": True,
-    "local_hydrogen_auto": True,
+    "local_helium_auto": True,
     "local_llm_urls": [],
 }
 
@@ -93,13 +93,13 @@ def load_decision_config() -> dict[str, object]:
         elif s in ("1", "true", "yes", "on"):
             cfg["adaptive_effort_enabled"] = True
 
-    hydrogen_env = os.environ.get("ASW_LOCAL_HYDROGEN_AUTO")
-    if hydrogen_env is not None and hydrogen_env.strip():
-        s = hydrogen_env.strip().lower()
+    helium_env = os.environ.get("ASW_LOCAL_HELIUM_AUTO")
+    if helium_env is not None and helium_env.strip():
+        s = helium_env.strip().lower()
         if s in ("0", "false", "no", "off", "disabled"):
-            cfg["local_hydrogen_auto"] = False
+            cfg["local_helium_auto"] = False
         elif s in ("1", "true", "yes", "on"):
-            cfg["local_hydrogen_auto"] = True
+            cfg["local_helium_auto"] = True
 
     urls_env = os.environ.get("ASW_LOCAL_LLM_URLS")
     if urls_env is not None:
@@ -1369,7 +1369,7 @@ def _build_profile_payload(
         planner_mode = "none"
         planner_tier: str | None = None
         planner_effort: str | None = None
-        executor_tier = "Gemini 4 Hydrogen (Low)"
+        executor_tier = "Gemini 4 Helium (Low)"
         executor_model = "flash_lite" if is_read_only else "flash"
         executor_effort = "low"
         reviewer_mode = "deterministic_only"
@@ -1388,7 +1388,7 @@ def _build_profile_payload(
         planner_tier = None
         planner_effort = None
         executor_effort = effort_level if effort_level in ("low", "medium") else "low"
-        executor_tier = "Gemini 4 Hydrogen (Medium)" if executor_effort == "medium" else "Gemini 4 Hydrogen (Low)"
+        executor_tier = "Gemini 4 Helium (Medium)" if executor_effort == "medium" else "Gemini 4 Helium (Low)"
         executor_model = "flash"
         reviewer_mode = "light_opponent"
         reviewer_agent = "asw-reviewer-lite"
@@ -1407,11 +1407,11 @@ def _build_profile_payload(
         planner_effort = "high"
         executor_effort = effort_level if effort_level in ("low", "medium", "high") else "medium"
         if executor_effort == "high":
-            executor_tier = "Gemini 4 Hydrogen (High)"
+            executor_tier = "Gemini 4 Helium (High)"
         elif executor_effort == "low":
-            executor_tier = "Gemini 4 Hydrogen (Low)"
+            executor_tier = "Gemini 4 Helium (Low)"
         else:
-            executor_tier = "Gemini 4 Hydrogen (Medium)"
+            executor_tier = "Gemini 4 Helium (Medium)"
         executor_model = "flash"
         reviewer_mode = "neon_plus_deterministic_opus"
         reviewer_agent = "asw-reviewer"
@@ -1429,7 +1429,7 @@ def _build_profile_payload(
         planner_tier = "Gemini 4 Carbon (High)"
         planner_effort = "xhigh" if effort_level == "xhigh" else "high"
         executor_effort = effort_level if effort_level in ("high", "xhigh") else "high"
-        executor_tier = "Gemini 4 Hydrogen (High)"
+        executor_tier = "Gemini 4 Helium (High)"
         executor_model = "flash"
         reviewer_mode = "full_quad_opposition"
         reviewer_agent = "asw-opposition-reviewer"
@@ -1875,9 +1875,9 @@ def select_auto_subskills(prompt: str, *, force_action_context: bool = False) ->
     return deduped[:8]
 
 
-_HYDROGEN_BACKEND_CACHE_TTL_SEC = 2.0
-_HYDROGEN_BACKEND_CACHE: dict[str, object] = {}
-_HYDROGEN_BACKEND_CACHE_LOCK = threading.Lock()
+_HELIUM_BACKEND_CACHE_TTL_SEC = 2.0
+_HELIUM_BACKEND_CACHE: dict[str, object] = {}
+_HELIUM_BACKEND_CACHE_LOCK = threading.Lock()
 
 
 def _import_omniroute_guard() -> object | None:
@@ -2024,11 +2024,11 @@ class DecisionRouter:
             "laya_sdk_installed": sdk_installed,
             "laya_server_reachable": server_reachable,
             "active_backend": backend,
-            "hydrogen_backend": self.resolve_hydrogen_backend(),
+            "helium_backend": self.resolve_helium_backend(),
         }
 
-    def resolve_hydrogen_backend(self, *, force_refresh: bool = False) -> dict[str, object]:
-        """Resolve active local Hydrogen LLM endpoint or native Gemini 4 Hydrogen fallback with short TTL cache."""
+    def resolve_helium_backend(self, *, force_refresh: bool = False) -> dict[str, object]:
+        """Resolve active local Helium LLM endpoint or native Gemini 4 Helium fallback with short TTL cache."""
         if not self.enabled:
             return {
                 "active": False,
@@ -2037,7 +2037,7 @@ class DecisionRouter:
                 "model": None,
                 "models": [],
                 "server": None,
-                "fallback_model": "gemini-4-hydrogen",
+                "fallback_model": "gemini-4-helium",
                 "fallback_subagent_model": "flash",
                 "reason": "decision_router_disabled",
                 "payload_bytes_sent": 0,
@@ -2052,21 +2052,21 @@ class DecisionRouter:
             else ()
         )
         og = _import_omniroute_guard()
-        resolve_fn = getattr(og, "resolve_local_hydrogen_target", None) if og is not None else None
+        resolve_fn = getattr(og, "resolve_local_helium_target", None) if og is not None else None
         cache_key: tuple[object, ...] = (
-            os.environ.get("ASW_LOCAL_HYDROGEN_AUTO"),
+            os.environ.get("ASW_LOCAL_HELIUM_AUTO"),
             os.environ.get("ASW_LOCAL_LLM_URLS"),
-            bool(self.config.get("local_hydrogen_auto", True)),
+            bool(self.config.get("local_helium_auto", True)),
             cfg_urls,
             id(resolve_fn),
         )
         now = time.monotonic()
         if not force_refresh:
-            with _HYDROGEN_BACKEND_CACHE_LOCK:
-                cached = _HYDROGEN_BACKEND_CACHE.get("entry")
+            with _HELIUM_BACKEND_CACHE_LOCK:
+                cached = _HELIUM_BACKEND_CACHE.get("entry")
                 if isinstance(cached, tuple) and len(cached) == 3:
                     cached_key, cached_ts, cached_val = cached
-                    if cached_key == cache_key and (now - cached_ts) < _HYDROGEN_BACKEND_CACHE_TTL_SEC and isinstance(cached_val, dict):
+                    if cached_key == cache_key and (now - cached_ts) < _HELIUM_BACKEND_CACHE_TTL_SEC and isinstance(cached_val, dict):
                         return copy.deepcopy(cached_val)
 
         if callable(resolve_fn):
@@ -2074,20 +2074,20 @@ class DecisionRouter:
         else:
             res = {
                 "active": False,
-                "status": "LOCAL_HYDROGEN_FALLBACK",
+                "status": "LOCAL_HELIUM_FALLBACK",
                 "endpoint": None,
                 "model": None,
                 "models": [],
                 "server": None,
-                "fallback_model": "gemini-4-hydrogen",
+                "fallback_model": "gemini-4-helium",
                 "fallback_subagent_model": "flash",
                 "reason": "omniroute_guard_unavailable",
                 "payload_bytes_sent": 0,
                 "running_servers": [],
                 "rejected_urls": [],
             }
-        with _HYDROGEN_BACKEND_CACHE_LOCK:
-            _HYDROGEN_BACKEND_CACHE["entry"] = (cache_key, now, copy.deepcopy(res))
+        with _HELIUM_BACKEND_CACHE_LOCK:
+            _HELIUM_BACKEND_CACHE["entry"] = (cache_key, now, copy.deepcopy(res))
         return copy.deepcopy(res)
 
     def select_auto_subskills(self, prompt: str, *, force_action_context: bool = False) -> list[str]:
@@ -2162,7 +2162,7 @@ class DecisionRouter:
                 "clarification_gate": assess_clarification_need(prompt, enabled=False),
                 "reference_recon": detect_reference_product_intent(prompt, enabled=False),
                 "effort_routing": compute_effort_and_topology(prompt, router_enabled=False),
-                "hydrogen_backend": self.resolve_hydrogen_backend(),
+                "helium_backend": self.resolve_helium_backend(),
                 "device_info": self.device_info,
             }
 
@@ -2238,7 +2238,7 @@ class DecisionRouter:
                     execution_mode="mode_3",
                     recommended_command="asw-test-gui",
                     is_consultation=False,
-                    recommended_tier="hydrogen_implement_tdd",
+                    recommended_tier="helium_implement_tdd",
                     requires_gui_verification=True,
                     requires_subagent_plan_wave=True,
                     answer_confidence=1.0,
@@ -2254,7 +2254,7 @@ class DecisionRouter:
                     execution_mode="mode_3",
                     recommended_command="asw-start-work",
                     is_consultation=False,
-                    recommended_tier="hydrogen_implement_tdd",
+                    recommended_tier="helium_implement_tdd",
                     requires_gui_verification=bool(gui_info["requires_gui_verification"]) or has_test_gui_mod,
                     requires_subagent_plan_wave=True,
                     answer_confidence=1.0,
@@ -2301,7 +2301,7 @@ class DecisionRouter:
                     execution_mode="mode_2",
                     recommended_command="asw-cleanup",
                     is_consultation=False,
-                    recommended_tier="hydrogen_implement_tdd",
+                    recommended_tier="helium_implement_tdd",
                     requires_gui_verification=False,
                     requires_subagent_plan_wave=False,
                     answer_confidence=1.0,
@@ -2432,7 +2432,7 @@ class DecisionRouter:
                 execution_mode="mode_4",
                 recommended_command="asw-loop",
                 is_consultation=False,
-                recommended_tier="hydrogen_implement_tdd",
+                recommended_tier="helium_implement_tdd",
                 requires_gui_verification=False,
                 requires_subagent_plan_wave=False,
                 answer_confidence=0.95,
@@ -2464,7 +2464,7 @@ class DecisionRouter:
                 execution_mode="mode_0",
                 recommended_command="asw-loop",
                 is_consultation=False,
-                recommended_tier="hydrogen_implement_tdd",
+                recommended_tier="helium_implement_tdd",
                 requires_gui_verification=False,
                 requires_subagent_plan_wave=False,
                 answer_confidence=0.92,
@@ -2506,7 +2506,7 @@ class DecisionRouter:
                 execution_mode="mode_2",
                 recommended_command="asw-loop",
                 is_consultation=False,
-                recommended_tier="hydrogen_implement_tdd",
+                recommended_tier="helium_implement_tdd",
                 requires_gui_verification=has_gui,
                 requires_subagent_plan_wave=False,
                 answer_confidence=0.80,
@@ -2635,7 +2635,7 @@ class DecisionRouter:
                     base_decision["recommended_tier"] = (
                         "carbon_plan_research"
                         if choice in ("mode_1", "mode_3", "mode_5")
-                        else "hydrogen_implement_tdd"
+                        else "helium_implement_tdd"
                     )
                     base_decision["score"] = round(conf, 4)
                     base_decision["answer_confidence"] = round(conf, 4)
@@ -3112,7 +3112,7 @@ class DecisionRouter:
             "clarification_gate": clarification_gate,
             "reference_recon": reference_recon,
             "effort_routing": effort_routing,
-            "hydrogen_backend": self.resolve_hydrogen_backend(),
+            "helium_backend": self.resolve_helium_backend(),
             "opt_tokens": 0.0,
             "device_info": self.device_info,
             "backend": "system1_calibrated_fallback",
@@ -3601,7 +3601,7 @@ def main(argv: list[str] | None = None) -> int:
         out.setdefault("is_consultation", routed.get("is_consultation"))
         out.setdefault("recommended_tier", routed.get("recommended_tier"))
         out.setdefault("backend", routed.get("backend"))
-        out.setdefault("hydrogen_backend", routed.get("hydrogen_backend"))
+        out.setdefault("helium_backend", routed.get("helium_backend"))
         out.setdefault("device_info", routed.get("device_info"))
     elif args.mode == "select-skills":
         out = {"selected_skills": router.select_skills(raw_input_text, max_skills=args.max_skills)}

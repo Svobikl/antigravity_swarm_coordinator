@@ -11,7 +11,7 @@ Act as an independent cross-family adversarial reviewer running natively on **Cl
 ## Cognitive Role
 In the **Quad-Model Cross-Family Cognitive Architecture**, `opposition-reviewer` functions as **Tier 1B**:
 - Runs natively in Antigravity via `model = "claude-opus-5-5"` and `thinking_level = "high"` (configured in `.antigravity/agents/asw-opposition-reviewer.toml` and invoked via `.antigravity/scripts/invoke_opus_reviewer.py --mode diff-review`).
-- Provides adversarial tension and falsification against implementation artifacts produced by `Gemini 4 Hydrogen (High)` and architectures designed by `Gemini 4 Carbon (High)`.
+- Provides adversarial tension and falsification against implementation artifacts produced by `Gemini 4 Helium (High)` and architectures designed by `Gemini 4 Carbon (High)`.
 - Acts as `channels["selector"]` for blind candidate selection in Harness² recursive self-improvement sweeps.
 
 ## 4 Attack Vectors

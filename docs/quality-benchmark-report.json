@@ -32,7 +32,7 @@
           "raw_tokens": 0,
           "effective_tokens": 0.0
         },
-        "gemini-4-hydrogen": {
+        "gemini-4-helium": {
           "input_tokens": 0,
           "cache_read_tokens": 0,
           "cache_creation_input_tokens": 0,
@@ -80,7 +80,7 @@
               "raw_tokens": 0,
               "effective_tokens": 0.0
             },
-            "gemini-4-hydrogen": {
+            "gemini-4-helium": {
               "input_tokens": 0,
               "cache_read_tokens": 0,
               "cache_creation_input_tokens": 0,
@@ -143,7 +143,7 @@
               "raw_tokens": 0,
               "effective_tokens": 0.0
             },
-            "gemini-4-hydrogen": {
+            "gemini-4-helium": {
               "input_tokens": 0,
               "cache_read_tokens": 0,
               "cache_creation_input_tokens": 0,
@@ -206,7 +206,7 @@
               "raw_tokens": 0,
               "effective_tokens": 0.0
             },
-            "gemini-4-hydrogen": {
+            "gemini-4-helium": {
               "input_tokens": 0,
               "cache_read_tokens": 0,
               "cache_creation_input_tokens": 0,
@@ -269,7 +269,7 @@
               "raw_tokens": 0,
               "effective_tokens": 0.0
             },
-            "gemini-4-hydrogen": {
+            "gemini-4-helium": {
               "input_tokens": 0,
               "cache_read_tokens": 0,
               "cache_creation_input_tokens": 0,
@@ -332,7 +332,7 @@
               "raw_tokens": 0,
               "effective_tokens": 0.0
             },
-            "gemini-4-hydrogen": {
+            "gemini-4-helium": {
               "input_tokens": 0,
               "cache_read_tokens": 0,
               "cache_creation_input_tokens": 0,
@@ -401,7 +401,7 @@
           "raw_tokens": 1252126,
           "effective_tokens": 542641.2
         },
-        "gemini-4-hydrogen": {
+        "gemini-4-helium": {
           "input_tokens": 388670,
           "cache_read_tokens": 2537125,
           "cache_creation_input_tokens": 0,
@@ -449,7 +449,7 @@
               "raw_tokens": 0,
               "effective_tokens": 0.0
             },
-            "gemini-4-hydrogen": {
+            "gemini-4-helium": {
               "input_tokens": 62057,
               "cache_read_tokens": 344394,
               "cache_creation_input_tokens": 0,
@@ -472,7 +472,7 @@
             {
               "conversation_id": "5f900ab6-4484-4208-83a9-82aac9cb6adc",
               "role": "asw-implementer",
-              "model": "gemini-4-hydrogen",
+              "model": "gemini-4-helium",
               "sha256": "910b07710e3ce8bef79f14ae0cc96ef45dd872e396c0f5362fc84c965bb85b7d",
               "input_tokens": 62057,
               "cache_read_tokens": 344394,
@@ -512,7 +512,7 @@
               "raw_tokens": 0,
               "effective_tokens": 0.0
             },
-            "gemini-4-hydrogen": {
+            "gemini-4-helium": {
               "input_tokens": 93726,
               "cache_read_tokens": 935048,
               "cache_creation_input_tokens": 0,
@@ -535,7 +535,7 @@
             {
               "conversation_id": "c1f44637-f637-4b82-87d5-6c29fc83f230",
               "role": "asw-implementer",
-              "model": "gemini-4-hydrogen",
+              "model": "gemini-4-helium",
               "sha256": "e48880a7fc9c56552f46a3c4b7c7e5d0de5ce3650ce236fb696ee58b6323dc68",
               "input_tokens": 93726,
               "cache_read_tokens": 935048,
@@ -575,7 +575,7 @@
               "raw_tokens": 0,
               "effective_tokens": 0.0
             },
-            "gemini-4-hydrogen": {
+            "gemini-4-helium": {
               "input_tokens": 61013,
               "cache_read_tokens": 335538,
               "cache_creation_input_tokens": 0,
@@ -598,7 +598,7 @@
             {
               "conversation_id": "8eea3f09-fca2-487e-97fb-c4e1c7136604",
               "role": "asw-implementer",
-              "model": "gemini-4-hydrogen",
+              "model": "gemini-4-helium",
               "sha256": "5a59b4054cbb2e488af482e1db766c8c27b229bec58bf5bacdde81847a9ec060",
               "input_tokens": 61013,
               "cache_read_tokens": 335538,
@@ -638,7 +638,7 @@
               "raw_tokens": 0,
               "effective_tokens": 0.0
             },
-            "gemini-4-hydrogen": {
+            "gemini-4-helium": {
               "input_tokens": 115960,
               "cache_read_tokens": 608349,
               "cache_creation_input_tokens": 0,
@@ -661,7 +661,7 @@
             {
               "conversation_id": "1ed9379b-eb49-4dc3-91e2-c681dab7932c",
               "role": "asw-implementer",
-              "model": "gemini-4-hydrogen",
+              "model": "gemini-4-helium",
               "sha256": "dcb1d750ee590d0b3f52567b46e3ded1bb51c1b8a0c9aa3c1f242fc08810dffd",
               "input_tokens": 115960,
               "cache_read_tokens": 608349,
@@ -701,7 +701,7 @@
               "raw_tokens": 0,
               "effective_tokens": 0.0
             },
-            "gemini-4-hydrogen": {
+            "gemini-4-helium": {
               "input_tokens": 55914,
               "cache_read_tokens": 313796,
               "cache_creation_input_tokens": 0,
@@ -724,7 +724,7 @@
             {
               "conversation_id": "314ce871-774d-4b64-8859-7bebd024317b",
               "role": "asw-implementer",
-              "model": "gemini-4-hydrogen",
+              "model": "gemini-4-helium",
               "sha256": "4ff71c43dc2f4994a484969a471da5f6aca01f02343fd6dcf1b843add640aa56",
               "input_tokens": 55914,
               "cache_read_tokens": 313796,
@@ -778,7 +778,7 @@
   },
   "supplementary_arms": {
     "mode2_fast_swarm": {
-      "label": "Swarm Mode 2 (Fast \u2014 Hydrogen + rtk + Neon Batch Review)",
+      "label": "Swarm Mode 2 (Fast \u2014 Helium + rtk + Neon Batch Review)",
       "tasks_passed": 2,
       "tasks_total": 5,
       "holdout_passed": 46,
@@ -790,7 +790,7 @@
         {
           "conversation_id": "ff95575a-7f27-4ad9-ba6e-8bde769e4a09",
           "role": "T1-implementer",
-          "model": "gemini-4-hydrogen",
+          "model": "gemini-4-helium",
           "sha256": "e0a46994ac4c93db1d50f534a0bd1b5a155e7443f2e2ae61ee088ab322917791",
           "raw_tokens": 618563,
           "effective_tokens": 254699.4
@@ -798,7 +798,7 @@
         {
           "conversation_id": "76dbb502-57b0-4483-942e-560b48ece8d3",
           "role": "T2-implementer",
-          "model": "gemini-4-hydrogen",
+          "model": "gemini-4-helium",
           "sha256": "e576455998c499488f74c7af4ee323e1579f269df84e79aa1441295129789349",
           "raw_tokens": 573031,
           "effective_tokens": 268753.15
@@ -806,7 +806,7 @@
         {
           "conversation_id": "5e2c7109-dab6-43d6-b2ed-1bd5472e4987",
           "role": "T3-implementer",
-          "model": "gemini-4-hydrogen",
+          "model": "gemini-4-helium",
           "sha256": "b5cd9861c28b0c2db44b73a8ba240cd895a8e041e4814320cdf7d881191fcfca",
           "raw_tokens": 398060,
           "effective_tokens": 192127.7
@@ -814,7 +814,7 @@
         {
           "conversation_id": "2de5356d-7398-4ddc-94cf-24f9f5a5fc60",
           "role": "T4-implementer",
-          "model": "gemini-4-hydrogen",
+          "model": "gemini-4-helium",
           "sha256": "589cbdd7fc9bdbd6e1fbdeb2b09d419ea23949e7ea6ce4b00683a4b5ab75c13f",
           "raw_tokens": 346760,
           "effective_tokens": 179529.75
@@ -822,7 +822,7 @@
         {
           "conversation_id": "b7587973-f8c9-4e20-9270-8c4fcb57824a",
           "role": "T5-implementer",
-          "model": "gemini-4-hydrogen",
+          "model": "gemini-4-helium",
           "sha256": "4309f097e06ef3b6acc1c1c7d0716605da2f2103adf1edd0a8630df99b8af6d9",
           "raw_tokens": 540845,
           "effective_tokens": 266273.2

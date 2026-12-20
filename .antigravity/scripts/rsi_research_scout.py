@@ -337,7 +337,7 @@ def _render_human_gated_plan(
             "## Execution Tasks (Serialized Wave Order — Zero File Overlap)",
             "",
             f'- [ ] **Task 1 (Wave 1 — Serialized): Prototype & Benchmark `{top["paper_id"]}` in Sandbox**',
-            '  - **Model Tier:** `Gemini 4 Hydrogen (High)` (`Model="flash"`)',
+            '  - **Model Tier:** `Gemini 4 Helium (High)` (`Model="flash"`)',
             "  - **Target Files:** `.antigravity/harness2/core/sim.py`",
             f'  - **Action:** Review `{digest_rel}` and benchmark the proposed improvement against CRSI.',
             "  - **RED / GREEN / QA / CLEANUP:**",

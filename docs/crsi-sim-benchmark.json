@@ -70,7 +70,7 @@
   "cross_model_shift": {
     "source_model": "claude-opus-5-5",
     "target_models": [
-      "gemini-4-hydrogen-low",
+      "gemini-4-helium-low",
       "local:qwen3.8-27b"
     ],
     "arms": {

@@ -68,17 +68,17 @@ class TestEffortCostingAndLatencyM7(unittest.TestCase):
         }
 
         # Exact existing unsuffixed parity (effort=None)
-        for base_model in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"):
+        for base_model in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-helium"):
             self.assertAlmostEqual(te.effective_tokens(sample, model=base_model), 1600.0, places=6)
         self.assertAlmostEqual(te.effective_tokens(sample, model="claude-opus-5-5"), 2100.0, places=6)
         self.assertAlmostEqual(te.effective_tokens(sample, model="gemini-3.8-flash"), 1700.0, places=6)
 
         # Effort-suffixed IDs must exist in MODEL_WEIGHTS and scale monotonically
         required_suffixed = (
-            "gemini-4-hydrogen-low",
-            "gemini-4-hydrogen-medium",
-            "gemini-4-hydrogen-high",
-            "gemini-4-hydrogen-xhigh",
+            "gemini-4-helium-low",
+            "gemini-4-helium-medium",
+            "gemini-4-helium-high",
+            "gemini-4-helium-xhigh",
             "gemini-4-neon-low",
             "gemini-4-neon-medium",
             "gemini-4-neon-high",
@@ -88,7 +88,7 @@ class TestEffortCostingAndLatencyM7(unittest.TestCase):
         for mid in required_suffixed:
             self.assertIn(mid, te.MODEL_WEIGHTS, f"Missing {mid} in MODEL_WEIGHTS")
 
-        for family in ("gemini-4-hydrogen", "gemini-4-neon"):
+        for family in ("gemini-4-helium", "gemini-4-neon"):
             c_low = te.effective_tokens(sample, model=f"{family}-low")
             c_med = te.effective_tokens(sample, model=f"{family}-medium")
             c_high = te.effective_tokens(sample, model=f"{family}-high")
@@ -108,21 +108,21 @@ class TestEffortCostingAndLatencyM7(unittest.TestCase):
             self.assertAlmostEqual(e_high, c_high, places=6)
             self.assertAlmostEqual(e_xhigh, c_xhigh, places=6)
 
-        # gemini-4-flash-lite must be strictly cheaper than gemini-4-hydrogen-low
+        # gemini-4-flash-lite must be strictly cheaper than gemini-4-helium-low
         c_lite = te.effective_tokens(sample, model="gemini-4-flash-lite")
-        self.assertLess(c_lite, te.effective_tokens(sample, model="gemini-4-hydrogen-low"))
+        self.assertLess(c_lite, te.effective_tokens(sample, model="gemini-4-helium-low"))
 
         # Boundary: invalid effort raises ValueError rather than silently degrading
         with self.assertRaises(ValueError):
-            te.effective_tokens(sample, model="gemini-4-hydrogen", effort="invalid_effort")
+            te.effective_tokens(sample, model="gemini-4-helium", effort="invalid_effort")
 
     def test_m7_latency_profiles_and_turn_estimator(self):
         te = _load_module("token_economizer", TE_SCRIPT)
         self.assertTrue(hasattr(te, "MODEL_LATENCY_PROFILES"))
         for mid in (
             "gemini-4-flash-lite",
-            "gemini-4-hydrogen",
-            "gemini-4-hydrogen-low",
+            "gemini-4-helium",
+            "gemini-4-helium-low",
             "gemini-4-neon",
             "gemini-4-neon-low",
             "gemini-4-carbon",
@@ -133,7 +133,7 @@ class TestEffortCostingAndLatencyM7(unittest.TestCase):
             self.assertGreater(prof["ttft_sec"], 0.0)
             self.assertGreater(prof["tokens_per_sec"], 0.0)
 
-        for family in ("gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"):
+        for family in ("gemini-4-helium", "gemini-4-neon", "gemini-4-carbon"):
             l_low = te.estimate_turn_latency_seconds(family, effort="low", output_tokens=300)
             l_med = te.estimate_turn_latency_seconds(family, effort="medium", output_tokens=300)
             l_high = te.estimate_turn_latency_seconds(family, effort="high", output_tokens=300)
@@ -150,7 +150,7 @@ class TestEffortCostingAndLatencyM7(unittest.TestCase):
 
         # Negative output_tokens rejected
         with self.assertRaises(ValueError):
-            te.estimate_turn_latency_seconds("gemini-4-hydrogen", effort="low", output_tokens=-1)
+            te.estimate_turn_latency_seconds("gemini-4-helium", effort="low", output_tokens=-1)
 
 
 class TestAdaptiveBenchmarkM8(unittest.TestCase):

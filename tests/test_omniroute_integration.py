@@ -611,8 +611,8 @@ class TestOmniRouteIntegration(unittest.TestCase):
 
         # Non-critical > 3.0% and boundary 3.1%
         for ok_shape in (
-            {"model_quota": [{"display_name": "Gemini 4 Hydrogen", "remaining_percentage": 15.0}]},
-            {"model_quota": [{"display_name": "Gemini 4 Hydrogen", "remaining_percentage": 3.1}]},
+            {"model_quota": [{"display_name": "Gemini 4 Helium", "remaining_percentage": 15.0}]},
+            {"model_quota": [{"display_name": "Gemini 4 Helium", "remaining_percentage": 3.1}]},
             {"quota": {"five_hour": {"used_percentage": 85.0}}},
         ):
             with self.subTest(ok_shape=ok_shape):
@@ -1177,7 +1177,7 @@ class TestOmniRouteIntegration(unittest.TestCase):
                     "modelName": "gemini-4-carbon",
                     "model_quota": [
                         {"id": "gemini-4-carbon", "remaining_percentage": 2.0},
-                        {"id": "gemini-4-hydrogen", "remaining_percentage": 85.0},
+                        {"id": "gemini-4-helium", "remaining_percentage": 85.0},
                     ],
                 }),
                 env=env,

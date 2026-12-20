@@ -334,7 +334,7 @@ if (
       : `Zero-Unchecked-Plan Gate: Active plan '.asw/plans/${unfinishedPlan.planName}' still has ${unfinishedPlan.uncheckedCount} unchecked task(s) (${unfinishedPlan.checkedCount} completed).`;
     process.stdout.write(JSON.stringify({
       decision: "continue",
-      reason: `${gateLabel} Next item: "${unfinishedPlan.nextItem}". Dispatch Gemini 4 Hydrogen (High) to complete and verify remaining items or explicitly log a blocker.`,
+      reason: `${gateLabel} Next item: "${unfinishedPlan.nextItem}". Dispatch Gemini 4 Helium (High) to complete and verify remaining items or explicitly log a blocker.`,
     }));
   } else {
     if (payload.terminationReason === "NO_TOOL_CALL" || payload.fullyIdle === true) {

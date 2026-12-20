@@ -41,7 +41,7 @@ MODEL_WEIGHTS = te.MODEL_WEIGHTS
 FOUR_TIER_MODELS: tuple[str, ...] = (
     "gemini-4-carbon",
     "gemini-4-neon",
-    "gemini-4-hydrogen",
+    "gemini-4-helium",
     "claude-opus-5-5",
 )
 
@@ -50,8 +50,8 @@ _MODEL_ALIAS_MAP: dict[str, str] = {
     "gemini-4-carbon-high": "gemini-4-carbon",
     "gemini-4-neon": "gemini-4-neon",
     "gemini-4-neon-high": "gemini-4-neon",
-    "gemini-4-hydrogen": "gemini-4-hydrogen",
-    "gemini-4-hydrogen-high": "gemini-4-hydrogen",
+    "gemini-4-helium": "gemini-4-helium",
+    "gemini-4-helium-high": "gemini-4-helium",
     "claude-opus-5-5": "claude-opus-5-5",
     "claude-opus-5.5": "claude-opus-5-5",
     "opus-5-5": "claude-opus-5-5",
@@ -1050,13 +1050,13 @@ def render_svg(report_dict: dict[str, Any], svg_out_path: str | Path) -> Path:
     tier_colors = {
         "gemini-4-carbon": "#f85149",
         "gemini-4-neon": "#a371f7",
-        "gemini-4-hydrogen": "#3fb950",
+        "gemini-4-helium": "#3fb950",
         "claude-opus-5-5": "#58a6ff",
     }
     tier_labels = {
         "gemini-4-carbon": "Carbon (Plan)",
         "gemini-4-neon": "Neon (Review)",
-        "gemini-4-hydrogen": "Hydrogen (Impl)",
+        "gemini-4-helium": "Helium (Impl)",
         "claude-opus-5-5": "Opus 5.5 (Opp)",
     }
     swarm_models = swarm.get("tokens_by_model") or {}
@@ -1181,7 +1181,7 @@ def render_svg(report_dict: dict[str, Any], svg_out_path: str | Path) -> Path:
 
   <rect x="610" y="182" width="342" height="320" rx="10" class="card" />
   <text x="628" y="209" class="font-ui txt-main" font-size="13" font-weight="700">Swarm Multi-Tier Token Split</text>
-  <text x="628" y="226" class="font-ui txt-muted" font-size="11">MODEL_WEIGHTS across Carbon / Neon / Hydrogen / Opus 5.5</text>
+  <text x="628" y="226" class="font-ui txt-muted" font-size="11">MODEL_WEIGHTS across Carbon / Neon / Helium / Opus 5.5</text>
 
 {chr(10).join(tier_rows_svg)}
 
@@ -1384,7 +1384,7 @@ def _compute_routed_arm_metrics(
     if profile == "C0_NANO" and is_read_only:
         exec_model = "gemini-4-flash-lite"
     else:
-        exec_model = "gemini-4-hydrogen"
+        exec_model = "gemini-4-helium"
 
     if profile == "C0_NANO":
         exec_usage = {

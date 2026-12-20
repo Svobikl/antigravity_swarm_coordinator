@@ -27,7 +27,7 @@ To prevent context rot and mid-execution instruction amnesia, `asw-loop`, `asw-s
 ---
 
 ## Step 3: `step-03-implement` (Context-Free Subagent Handoff & Matrix Test Audit)
-- **Model Tier:** `Gemini 4 Hydrogen (High)` (`Model="flash"`)
+- **Model Tier:** `Gemini 4 Helium (High)` (`Model="flash"`)
 - **Action:**
   1. **Record `baseline_revision`:** Capture `git rev-parse --short HEAD` into the plan frontmatter before the first code edit.
   2. **Context-Free Subagent Handoff:** Dispatch the bounded implementation subagent with **zero prior conversation history**, passing only `{plan_file}` and its `## Code Map`. Keep the subagent `conversationId` alive for `step-04-review` patches.
@@ -50,7 +50,7 @@ To prevent context rot and mid-execution instruction amnesia, `asw-loop`, `asw-s
 ---
 
 ## Step 5: `step-05-present` (Clean Handoff, Pitfall Capture & Memory Sync)
-- **Model Tier:** `Gemini 4 Neon (High)` / `Gemini 4 Hydrogen (High)`
+- **Model Tier:** `Gemini 4 Neon (High)` / `Gemini 4 Helium (High)`
 - **Action:**
   1. Verify all `- [x]` checkboxes are closed, `## Review Triage Log` has zero unresolved `[intent_gap]`/`[bad_plan]`/`[patch]` items, and `Verdict: ASW APPROVED` is on disk.
   2. If review uncovered a recurring repo pitfall, either automate it into a check or record it in `<!-- bmad:context -->` in `AGENTS.md` and via `memory_manager.py --record-lesson`.

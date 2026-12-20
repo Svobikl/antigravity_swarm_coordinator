@@ -12,7 +12,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 
 def test_local_runner_records_usage_and_economizer_summarizes(tmp_path: Path) -> None:
-    import local_hydrogen_runner as lhr
+    import local_helium_runner as lhr
     import token_economizer as te
 
     ledger_path = tmp_path / ".asw" / "state" / "token_usage_ledger.jsonl"
@@ -34,7 +34,7 @@ def test_local_runner_records_usage_and_economizer_summarizes(tmp_path: Path) ->
         {
             "step_index": 0,
             "type": "USER_INPUT",
-            "content": "<USER_SETTINGS_CHANGE>Model Selection to Gemini 4 Hydrogen (Medium)</USER_SETTINGS_CHANGE>",
+            "content": "<USER_SETTINGS_CHANGE>Model Selection to Gemini 4 Helium (Medium)</USER_SETTINGS_CHANGE>",
         },
         {
             "step_index": 1,
@@ -81,7 +81,7 @@ def test_summarize_model_usage_empty_sources(tmp_path: Path) -> None:
 
 
 def test_negative_malformed_ledger_and_invalid_usage(tmp_path: Path) -> None:
-    import local_hydrogen_runner as lhr
+    import local_helium_runner as lhr
     import token_economizer as te
 
     ledger_path = tmp_path / ".asw" / "state" / "token_usage_ledger.jsonl"
@@ -117,7 +117,7 @@ def test_transcript_estimation_without_raw_usage(tmp_path: Path) -> None:
             "step_index": 0,
             "source": "USER_EXPLICIT",
             "type": "USER_INPUT",
-            "content": "<USER_SETTINGS_CHANGE>Model Selection to Gemini 4 Hydrogen (Medium)</USER_SETTINGS_CHANGE>\nHello world",
+            "content": "<USER_SETTINGS_CHANGE>Model Selection to Gemini 4 Helium (Medium)</USER_SETTINGS_CHANGE>\nHello world",
         },
         {
             "step_index": 1,
@@ -142,7 +142,7 @@ def test_transcript_estimation_without_raw_usage(tmp_path: Path) -> None:
     )
     assert len(summary["models"]) == 1
     entry = summary["models"][0]
-    assert entry["model"] == "Gemini 4 Hydrogen (Medium)"
+    assert entry["model"] == "Gemini 4 Helium (Medium)"
     assert entry["backend"] == "antigravity"
     assert entry["exact"] is False
     assert entry["input_tokens"] > 0
@@ -153,7 +153,7 @@ def test_auto_discover_latest_transcript_when_omitted(tmp_path: Path) -> None:
     import os
     import time
     import token_economizer as te
-    import local_hydrogen_runner as lhr
+    import local_helium_runner as lhr
 
     brain = tmp_path / "brain"
     old_log = brain / "conv-old" / ".system_generated" / "logs" / "transcript.jsonl"
@@ -293,7 +293,7 @@ def test_scope_task_vs_session_and_compact_nudge_300k(tmp_path: Path) -> None:
             "source": "USER_EXPLICIT",
             "type": "USER_INPUT",
             "created_at": "2026-12-16T10:00:00Z",
-            "content": "<USER_SETTINGS_CHANGE>Model Selection to Gemini 4 Hydrogen (Medium)</USER_SETTINGS_CHANGE>\nOld task " + ("a" * 4000),
+            "content": "<USER_SETTINGS_CHANGE>Model Selection to Gemini 4 Helium (Medium)</USER_SETTINGS_CHANGE>\nOld task " + ("a" * 4000),
         },
         {
             "step_index": 1,
@@ -347,8 +347,8 @@ def test_gemini_md_budget_and_invariants() -> None:
     assert len(raw.encode("utf-8")) <= 6500, f"GEMINI.md too large: {len(raw.encode('utf-8'))} bytes"
     for required in (
         "Zero Heuristic Substitution",
-        "local_hydrogen_runner.py",
-        "FALLBACK_TO_HYDROGEN",
+        "local_helium_runner.py",
+        "FALLBACK_TO_HELIUM",
         "Golden Reference & End-to-End Decision Parity Gate",
         "Mandatory Rendered DOM & Shadow-Root Zero-Error-Card Gate",
         "BLOCKED_ON_HARDWARE_AUTH",

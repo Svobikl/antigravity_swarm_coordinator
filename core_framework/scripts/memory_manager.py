@@ -341,7 +341,7 @@ def init_vault(
             f"Linked from [[Home|Vault Home]].\n\n"
             f"## Communication & Workflow Preferences\n"
             f"- **Primary Conversation Language**: Czech (with technical identifiers and repository artifacts in English unless requested otherwise).\n"
-            f"- **Orchestration Standard**: Quad-Model Cross-Family Routing (`Gemini 4 Carbon High` for initial planning/research, `Claude Opus 5.5` for adversarial opposing reviews, `Gemini 4 Neon High` for standard reviews/audits/remaining tasks, `Gemini 4 Hydrogen High` for implementation & routine tasks).\n\n"
+            f"- **Orchestration Standard**: Quad-Model Cross-Family Routing (`Gemini 4 Carbon High` for initial planning/research, `Claude Opus 5.5` for adversarial opposing reviews, `Gemini 4 Neon High` for standard reviews/audits/remaining tasks, `Gemini 4 Helium High` for implementation & routine tasks).\n\n"
             f"## Recorded Profile & Company Facts\n"
         ),
         v_dir / "domains" / "Presentations and Visual Style.md": (
@@ -534,10 +534,10 @@ def _detect_project_metadata(project_path: Path) -> dict[str, object]:
 
 
 def _has_required_antigravity_files(target_ag: Path) -> bool:
-    """Return True only when all core and local-Hydrogen scripts/rules are present."""
+    """Return True only when all core and local-Helium scripts/rules are present."""
     required = (
         target_ag / "scripts" / "memory_manager.py",
-        target_ag / "scripts" / "local_hydrogen_runner.py",
+        target_ag / "scripts" / "local_helium_runner.py",
         target_ag / "scripts" / "decision_router.py",
         target_ag / "rules" / "GLOBAL_DEVELOPMENT_RULES.md",
     )
@@ -800,7 +800,7 @@ _MODEL_FAMILY_ALIASES = {
     "haiku": "claude-haiku",
     "carbon": "gemini-4-carbon",
     "neon": "gemini-4-neon",
-    "hydrogen": "gemini-4-hydrogen",
+    "helium": "gemini-4-helium",
 }
 _EFFORT_SUFFIX_RE = re.compile(r"(?:[-:](?:low|medium|high|xhigh))+$", re.IGNORECASE)
 _CLAUDE_TIER_RE = re.compile(r"^(claude-[a-z]+)(?:-\d+(?:[.-]\d+)*)?$", re.IGNORECASE)

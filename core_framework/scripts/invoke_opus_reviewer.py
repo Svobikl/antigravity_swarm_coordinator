@@ -1067,7 +1067,7 @@ def audit_plan(
 
     if verdict == "PLAN_APPROVED":
         review_text.append("## Conclusion")
-        review_text.append("The plan fulfills all 6 adversarial vectors. Bounded execution waves may proceed to Gemini 4 Hydrogen (High).")
+        review_text.append("The plan fulfills all 6 adversarial vectors. Bounded execution waves may proceed to Gemini 4 Helium (High).")
     else:
         review_text.append("## Required Plan Revisions")
         review_text.append("Primary Architect (Gemini 4 Carbon High) must resolve the critical and high findings listed above before dispatching execution waves.")

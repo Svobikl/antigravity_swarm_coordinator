@@ -190,7 +190,7 @@ class TestSkillCatalogCuration(unittest.TestCase):
             repaired_txt = repaired_raw.decode("utf-8")
             self.assertTrue(repaired_txt.startswith("---\nname: edge-broken-skill\ndescription: "))
 
-    def test_antigravity_plugin_root_hooks_md_agents_and_hydrogen_escalation_gate(self):
+    def test_antigravity_plugin_root_hooks_md_agents_and_helium_escalation_gate(self):
         """Verifies Antigravity native plugin root hooks.json, 8 subagent .md files, lastUserInput/workspacePaths hook parsing, and mandatory invoke_subagent escalation gate in /asw."""
         import json
         import os
@@ -234,7 +234,7 @@ class TestSkillCatalogCuration(unittest.TestCase):
                 self.assertIn("subagent: true", md_txt, f"{md_name} missing subagent: true")
                 self.assertIn("mainAgent: false", md_txt, f"{md_name} missing mainAgent: false")
 
-        # 3. asw/SKILL.md must enforce mandatory invoke_subagent dispatch gate and forbid inline-only Hydrogen execution
+        # 3. asw/SKILL.md must enforce mandatory invoke_subagent dispatch gate and forbid inline-only Helium execution
         for asw_md in (
             plugin_src / "skills" / "asw" / "SKILL.md",
             self.cfg_dir / "asw" / "SKILL.md",
@@ -256,7 +256,7 @@ class TestSkillCatalogCuration(unittest.TestCase):
                 ["node", str(hook_script)],
                 input=json.dumps({
                     "invocationNum": 1,
-                    "modelName": "gemini-4-hydrogen",
+                    "modelName": "gemini-4-helium",
                     "lastUserInput": "/asw implement new feature in acme_analytics",
                 }),
                 env=iso_env,
@@ -276,7 +276,7 @@ class TestSkillCatalogCuration(unittest.TestCase):
                 ["node", str(hook_script)],
                 input=json.dumps({
                     "invocationNum": 2,
-                    "modelName": "gemini-4-hydrogen",
+                    "modelName": "gemini-4-helium",
                     "lastUserInput": "/asw implement new feature in acme_analytics",
                 }),
                 env=iso_env,
@@ -1569,7 +1569,7 @@ class TestSkillCatalogCuration(unittest.TestCase):
                     cwd=str(repo_root),
                     input=json.dumps({
                         "invocationNum": 1,
-                        "modelName": "gemini-4-hydrogen",
+                        "modelName": "gemini-4-helium",
                         "lastUserInput": xhigh_cmd,
                         "cwd": str(repo_root),
                     }),

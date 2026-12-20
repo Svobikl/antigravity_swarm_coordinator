@@ -34,7 +34,7 @@ Perform an independent, adversarial mechanical audit on **`Gemini 4 Neon (High)`
 - The audit fails if the validator returns non-zero.
 
 ## Sign-Off Policy
-- If ANY requirement lacks 3-layer direct evidence or any plan checkbox/task remains open, the audit result is **FAIL** or **PARTIAL**, and the coordinator MUST resume implementation waves via `Gemini 4 Hydrogen (High)`.
+- If ANY requirement lacks 3-layer direct evidence or any plan checkbox/task remains open, the audit result is **FAIL** or **PARTIAL**, and the coordinator MUST resume implementation waves via `Gemini 4 Helium (High)`.
 - Only when all gates pass does the auditor log a signed approval in `COMPLETION_LEDGER.md` (or the final Mode 3 handoff).
 - No agent may declare "100% complete" without this formal `Gemini 4 Neon (High)` auditor sign-off.
 

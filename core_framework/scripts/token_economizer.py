@@ -98,13 +98,13 @@ EFFORT_LATENCY_CONFIG: dict[str, dict[str, float]] = {
 MODEL_WEIGHTS: dict[str, dict[str, float]] = {
     "gemini-4-carbon": {"input": 1.0, "cache_read": 0.05, "cache_write": 0.0, "output": 5.0},
     "gemini-4-neon": {"input": 1.0, "cache_read": 0.05, "cache_write": 0.0, "output": 5.0},
-    "gemini-4-hydrogen": {"input": 1.0, "cache_read": 0.05, "cache_write": 0.0, "output": 5.0},
+    "gemini-4-helium": {"input": 1.0, "cache_read": 0.05, "cache_write": 0.0, "output": 5.0},
     "gemini-4-flash-lite": {"input": 0.30, "cache_read": 0.015, "cache_write": 0.0, "output": 1.50},
     "claude-opus-5-5": {"input": 1.0, "cache_read": 0.05, "cache_write": 1.25, "output": 5.0},
     "gemini-3.8-flash": {"input": 1.0, "cache_read": 0.10, "cache_write": 0.0, "output": 5.0},
 }
 
-for _base_family in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"):
+for _base_family in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-helium"):
     for _eff_name, _eff_mult in EFFORT_THINKING_MULTIPLIERS.items():
         MODEL_WEIGHTS[f"{_base_family}-{_eff_name}"] = {
             "input": 1.0,
@@ -115,7 +115,7 @@ for _base_family in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"):
 
 _BASE_LATENCY_PROFILES: dict[str, dict[str, float]] = {
     "gemini-4-flash-lite": {"ttft_sec": 0.25, "tokens_per_sec": 220.0},
-    "gemini-4-hydrogen": {"ttft_sec": 0.45, "tokens_per_sec": 160.0},
+    "gemini-4-helium": {"ttft_sec": 0.45, "tokens_per_sec": 160.0},
     "gemini-4-neon": {"ttft_sec": 0.85, "tokens_per_sec": 105.0},
     "gemini-4-carbon": {"ttft_sec": 1.40, "tokens_per_sec": 72.0},
     "claude-opus-5-5": {"ttft_sec": 1.80, "tokens_per_sec": 58.0},
@@ -133,7 +133,7 @@ MODEL_LATENCY_PROFILES: dict[str, dict[str, float]] = {
     for _m, _prof in _BASE_LATENCY_PROFILES.items()
 }
 
-for _base_family in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"):
+for _base_family in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-helium"):
     _base_prof = _BASE_LATENCY_PROFILES[_base_family]
     for _eff_name, _eff_cfg in EFFORT_LATENCY_CONFIG.items():
         MODEL_LATENCY_PROFILES[f"{_base_family}-{_eff_name}"] = {

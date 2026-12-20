@@ -62,7 +62,7 @@ MANDATORY_TERMS = (
     "asw-reviewer",
     "Gemini 4 Carbon",
     "Gemini 4 Neon",
-    "Gemini 4 Hydrogen",
+    "Gemini 4 Helium",
     "Claude Opus 5.5",
     "rtk",
     "rtk-token-killer",
@@ -80,6 +80,7 @@ MANDATORY_TERMS = (
 
 FORBIDDEN_TERMS_GLOBAL = (
     "Argon",
+    "Hydr" + "ogen",
     "Custom element doesn't exist",
     "Unhandled Runtime Error",
     "Verdict: GUI_FAILED",
@@ -334,7 +335,7 @@ class TestAswHookSte100(unittest.TestCase):
         self.assertNotIn("FULL-HIGH/XHIGH LOCKED", nano_msg)
         self.assertIn("C0_NANO", nano_msg)
         self.assertIn("solo_fast", nano_msg)
-        self.assertIn("Gemini 4 Hydrogen (Low)", nano_msg)
+        self.assertIn("Gemini 4 Helium (Low)", nano_msg)
         self.assertIn("--effort low", nano_msg)
         nano_blocks = [p for p in nano_msg.split("\n\n") if p.startswith("ADAPTIVE EFFORT ROUTING")]
         self.assertEqual(len(nano_blocks), 1)
@@ -558,13 +559,13 @@ class TestAswHookSte100(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertTrue(fresh_marker.is_file(), "Fresher repoDir/core_framework/scripts/token_economizer.py must win")
 
-    def test_m5_adaptive_plan_directive_and_hydrogen_low_librarian(self):
-        """M5: /asw-plan on C1_LIGHT skips static Carbon High mandate, delegates web/doc lookup to asw-librarian (Hydrogen Low / flash), and /asw-xhigh + /asw_xhigh lock C3_FRONTIER/xhigh."""
+    def test_m5_adaptive_plan_directive_and_helium_low_librarian(self):
+        """M5: /asw-plan on C1_LIGHT skips static Carbon High mandate, delegates web/doc lookup to asw-librarian (Helium Low / flash), and /asw-xhigh + /asw_xhigh lock C3_FRONTIER/xhigh."""
         plan_msg = self._run_hook("/asw-plan find info on QLoRA and write simple overview")["injectSteps"][0]["userMessage"]
         self.assertIn("ASW PLAN MODE ENABLED!", plan_msg)
         self.assertNotIn("Convert the user request into a decision-complete plan on Gemini 4 Carbon (High)", plan_msg)
         self.assertIn("asw-librarian", plan_msg)
-        self.assertIn("Hydrogen Low", plan_msg)
+        self.assertIn("Helium Low", plan_msg)
         self.assertIn('Model="flash"', plan_msg)
         self.assertIn("ADAPTIVE EFFORT ROUTING (Profile: C1_LIGHT", plan_msg)
 

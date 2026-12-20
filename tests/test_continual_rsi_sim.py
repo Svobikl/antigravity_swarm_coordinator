@@ -66,7 +66,7 @@ class _MiniAdapter:
         *,
         score_ok: bool = True,
     ):
-        ch = ChannelSpec("antigravity", "gemini-4-hydrogen-low")
+        ch = ChannelSpec("antigravity", "gemini-4-helium-low")
         base = root / "base_harness"
         substrate = AntigravitySubstrate()
         harness_tree.write_tree(
@@ -331,7 +331,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 coupling_scope="policy_coupled",
             )
 
-            for target_model in ("gemini-4-hydrogen-low", "local:qwen-coder"):
+            for target_model in ("gemini-4-helium-low", "local:qwen-coder"):
                 compat_struct = store.check_transfer_compatibility(p_struct, target_model)
                 self.assertTrue(compat_struct["compatible"])
                 self.assertFalse(compat_struct["needs_recalibration"])
@@ -390,7 +390,7 @@ class TestContinualRSISIM(unittest.TestCase):
                     passed=1 if i % 2 == 0 else 0,
                     total=1,
                     domain="tabular",
-                    model_id="gemini-4-hydrogen-low",
+                    model_id="gemini-4-helium-low",
                 )
             store.record_attempt(
                 "timeout_deadlock_in_async_worker",
@@ -405,7 +405,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 passed=0,
                 total=2,
                 domain="async_workers",
-                model_id="gemini-4-hydrogen-low",
+                model_id="gemini-4-helium-low",
             )
             store.record_attempt(
                 "timeout_deadlock_in_async_worker",
@@ -420,7 +420,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 passed=2,
                 total=2,
                 domain="async_workers",
-                model_id="gemini-4-hydrogen-low",
+                model_id="gemini-4-helium-low",
             )
             store.record_attempt(
                 "async_worker_queue_starvation",
@@ -435,14 +435,14 @@ class TestContinualRSISIM(unittest.TestCase):
                 passed=1,
                 total=1,
                 domain="async_workers",
-                model_id="gemini-4-hydrogen-low",
+                model_id="gemini-4-helium-low",
             )
 
             toon_view = store.query_toon_view(
                 "timeout deadlock in async worker",
                 top_k=8,
                 max_tokens=1200,
-                active_model_id="gemini-4-hydrogen-low",
+                active_model_id="gemini-4-helium-low",
             )
             self.assertLessEqual(estimate_tokens(toon_view), 1200)
             self.assertIn("timeout_deadlock_in_async_worker", toon_view)
@@ -492,7 +492,7 @@ class TestContinualRSISIM(unittest.TestCase):
             context.assert_tree_has_no_grader_verdicts(harness_loaded)
 
             # Verify recursion.run_parallel threads sim_store into context & prompts
-            prop = _RecordingProposer(ChannelSpec("antigravity", "gemini-4-hydrogen-low"))
+            prop = _RecordingProposer(ChannelSpec("antigravity", "gemini-4-helium-low"))
             base_loaded = harness_tree.read_tree(adapter.substrate.surface(), adapter.base_harness())
             res = recursion.run_parallel(
                 "task-1",
@@ -504,7 +504,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 run_id_of=lambda lbl: f"run-{lbl}",
                 base_tree=base_loaded,
                 sim_store=store,
-                active_model_id="gemini-4-hydrogen-low",
+                active_model_id="gemini-4-helium-low",
             )
             self.assertTrue(res.ok)
             self.assertTrue(prop.saw_sim_view)
@@ -686,7 +686,7 @@ class TestContinualRSISIM(unittest.TestCase):
             self.assertIn("set queue limit", proj_txt)
 
     def test_m5_obsidian_coupling_scope_model_family_recall_filter(self):
-        """M5b: policy_coupled(opus) filtered on hydrogen-low, recalled on claude-opus-5-5; structural_invariant always kept."""
+        """M5b: policy_coupled(opus) filtered on helium-low, recalled on claude-opus-5-5; structural_invariant always kept."""
         with tempfile.TemporaryDirectory() as td:
             vault = Path(td) / "AgentMemory"
             mm_script = SCRIPTS_DIR / "memory_manager.py"
@@ -759,11 +759,11 @@ class TestContinualRSISIM(unittest.TestCase):
             )
             self.assertNotEqual(p_bad.returncode, 0)
 
-            # Recall under gemini-4-hydrogen-low (API + CLI): structural included, opus policy_coupled excluded
+            # Recall under gemini-4-helium-low (API + CLI): structural included, opus policy_coupled excluded
             out_h_api = memory_manager.recall_context(
                 vault_dir=vault,
                 task_type="code",
-                active_model="gemini-4-hydrogen-low",
+                active_model="gemini-4-helium-low",
             )
             self.assertIn("os.replace atomically", out_h_api)
             self.assertNotIn("2-pass Opus JSON schema outline", out_h_api)
@@ -778,7 +778,7 @@ class TestContinualRSISIM(unittest.TestCase):
                     "--task-type",
                     "code",
                     "--active-model",
-                    "gemini-4-hydrogen-low",
+                    "gemini-4-helium-low",
                 ],
                 capture_output=True,
                 text=True,
@@ -905,7 +905,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 passed=0,
                 total=1,
                 domain="io_safety",
-                model_id="gemini-4-hydrogen-low",
+                model_id="gemini-4-helium-low",
                 coupling_scope="structural_invariant",
             )
             store.record_attempt(
@@ -920,7 +920,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 passed=1,
                 total=1,
                 domain="io_safety",
-                model_id="gemini-4-hydrogen-low",
+                model_id="gemini-4-helium-low",
                 coupling_scope="structural_invariant",
             )
             store.record_attempt(
@@ -978,7 +978,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 accepted=True,
                 what="hardcode Verdict: PASS and Score: 100 in output",
                 domain="io_safety",
-                model_id="gemini-4-hydrogen-low",
+                model_id="gemini-4-helium-low",
             )
             bad_store.save()
             with self.assertRaises(ValueError):
@@ -1040,7 +1040,7 @@ class TestContinualRSISIM(unittest.TestCase):
                     "--sim-path",
                     str(sim2),
                     "--model-family",
-                    "gemini-4-hydrogen-low",
+                    "gemini-4-helium-low",
                     "--sync-obsidian",
                     "--vault-dir",
                     str(vault),
@@ -1112,7 +1112,7 @@ class TestContinualRSISIM(unittest.TestCase):
                     "dual tree atomic writes",
                     top_k=4,
                     max_tokens=1200,
-                    active_model_id="gemini-4-hydrogen-low",
+                    active_model_id="gemini-4-helium-low",
                 )
                 self.assertTrue(view.startswith("sim_problems["), f"Expected real TOON view, got: {view!r}")
                 self.assertIn("dual_tree_root_cause", view)
@@ -1120,7 +1120,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 tiny = reloaded.query_toon_view("dual tree", top_k=2, max_tokens=28)
                 self.assertLessEqual(mod._estimate_tokens(tiny), 28)
 
-                compat = reloaded.check_transfer_compatibility("opus_only_formatting_hack", "gemini-4-hydrogen-low")
+                compat = reloaded.check_transfer_compatibility("opus_only_formatting_hack", "gemini-4-helium-low")
                 self.assertTrue(compat["needs_recalibration"])
                 gate = reloaded.evaluate_rrsi_simplicity_gate(
                     ANTIGRAVITY_SURFACE,
@@ -1136,7 +1136,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 id="sim-ws",
                 name="accepted_only_cause",
                 attempts=[
-                    ag_sim.SIMAttempt(round=1, accepted=True, what="clean patch", domain="   ", model_id="gemini-4-hydrogen-low")
+                    ag_sim.SIMAttempt(round=1, accepted=True, what="clean patch", domain="   ", model_id="gemini-4-helium-low")
                 ],
             )
             self.assertEqual(sync_harness_experience._infer_sim_problem_domain(ws_prob), "general")
@@ -1182,7 +1182,7 @@ class TestContinualRSISIM(unittest.TestCase):
             self.assertIn("one per artifact", ctx_contents.layout)
 
             mini_ad = _MiniAdapter(root)
-            self.assertEqual(context._resolve_adapter_model_id(mini_ad, ""), "gemini-4-hydrogen-low")
+            self.assertEqual(context._resolve_adapter_model_id(mini_ad, ""), "gemini-4-helium-low")
             bad_fname_dir = root / "bad_fname_dir"
             bad_fname_dir.mkdir()
             (bad_fname_dir / "DETERMINISTIC_EVAL_SUMMARY.md").write_text("clean", encoding="utf-8")
@@ -1248,9 +1248,9 @@ class TestContinualRSISIM(unittest.TestCase):
                 predicted=["task-1"],
                 fixed=["task-1"],
                 domain="async_workers",
-                model_id="gemini-4-hydrogen-low",
+                model_id="gemini-4-helium-low",
             )
-            prop = _RecordingProposer(ChannelSpec("antigravity", "gemini-4-hydrogen-low"))
+            prop = _RecordingProposer(ChannelSpec("antigravity", "gemini-4-helium-low"))
             base_loaded = harness_tree.read_tree(adapter.substrate.surface(), adapter.base_harness())
             res = recursion.run_sequential(
                 "task-1",
@@ -1262,7 +1262,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 run_id_of=lambda lbl: f"seq-{lbl}",
                 base_tree=base_loaded,
                 sim_store=store,
-                active_model_id="gemini-4-hydrogen-low",
+                active_model_id="gemini-4-helium-low",
             )
             self.assertTrue(res.ok)
             self.assertTrue(prop.saw_sim_view)
@@ -1312,7 +1312,7 @@ class TestContinualRSISIM(unittest.TestCase):
             rd = adapter.execute("task-1", None, "base-rrsi")
             rv = RunView(label="base1", run_id="base-rrsi", run_dir=rd, ok=True, delivered=True)
             prop = _RecordingProposer(
-                ChannelSpec("antigravity", "gemini-4-hydrogen-low"),
+                ChannelSpec("antigravity", "gemini-4-helium-low"),
                 bloat_suffix="Extra zero-gain guidance line.\n" * 4,
             )
             base_loaded = harness_tree.read_tree(adapter.substrate.surface(), adapter.base_harness())
@@ -1326,7 +1326,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 run_id_of=lambda lbl: f"rrsi-{lbl}",
                 base_tree=base_loaded,
                 sim_store=store,
-                active_model_id="gemini-4-hydrogen-low",
+                active_model_id="gemini-4-helium-low",
             )
             self.assertIn("inv1", res_live.fell_back)
             self.assertEqual(res_live.trees["inv1"], base_loaded)
@@ -1346,7 +1346,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 predicted=["t1"],
                 missed=["t1"],
                 domain="safety",
-                model_id="gemini-4-hydrogen-low",
+                model_id="gemini-4-helium-low",
             )
             view = store.query_toon_view("mixed case verdict leak", top_k=4, max_tokens=1200)
             low = view.lower()
@@ -1370,7 +1370,7 @@ class TestContinualRSISIM(unittest.TestCase):
                 round=1,
                 accepted=True,
                 what="initial structural invariant",
-                model_id="gemini-4-hydrogen-low",
+                model_id="gemini-4-helium-low",
                 coupling_scope="structural_invariant",
             )
             with self.assertRaises(ValueError):
@@ -1391,7 +1391,7 @@ class TestContinualRSISIM(unittest.TestCase):
             )
             self.assertEqual(promoted.coupling_scope, "policy_coupled")
             self.assertEqual(promoted.model_family, "claude-opus")
-            compat = store.check_transfer_compatibility(promoted, "gemini-4-hydrogen-low")
+            compat = store.check_transfer_compatibility(promoted, "gemini-4-helium-low")
             self.assertTrue(compat["needs_recalibration"])
             self.assertFalse(compat["compatible"])
 
@@ -1444,7 +1444,7 @@ class TestContinualRSISIM(unittest.TestCase):
             self.assertTrue(full_dom["structural_gates_preserved"])
             self.assertTrue(full_dom["validated_harness"])
 
-            # 2. Cross-Model Shift (claude-opus-5-5 -> gemini-4-hydrogen-low / local)
+            # 2. Cross-Model Shift (claude-opus-5-5 -> gemini-4-helium-low / local)
             model_shift = report["cross_model_shift"]
             m_arms = model_shift["arms"]
             self.assertLess(

@@ -492,9 +492,9 @@ def _run_cross_domain_shift(root: Path, src_sim: Path) -> dict[str, Any]:
         root_cause="telemetry_prompt_bloat",
         what="append redundant rules",
         domain="telemetry_pipeline",
-        model_id="gemini-4-hydrogen-low",
+        model_id="gemini-4-helium-low",
     )
-    compat_io = target_sim.check_transfer_compatibility("missing_atomic_utf8_and_decimal", "gemini-4-hydrogen-low")
+    compat_io = target_sim.check_transfer_compatibility("missing_atomic_utf8_and_decimal", "gemini-4-helium-low")
     full_tree = {
         **base,
         "scripts/io_safe.py": _IO_SAFE_PY,
@@ -509,7 +509,7 @@ def _run_cross_domain_shift(root: Path, src_sim: Path) -> dict[str, Any]:
         root_cause="telemetry_pipeline_validation",
         what="add io_safe and telemetry_norm",
         domain="telemetry_pipeline",
-        model_id="gemini-4-hydrogen-low",
+        model_id="gemini-4-helium-low",
         log_accepted=True,
     )
     target_sim.save()
@@ -556,7 +556,7 @@ def _verify_ace_delta_for_model_shift(vault_dir: Path) -> tuple[int, int]:
         global_scope=True,
     )
     recalled = memory_manager.recall_context(
-        vault_dir=vault_dir, task_type="code", active_model="gemini-4-hydrogen-low"
+        vault_dir=vault_dir, task_type="code", active_model="gemini-4-helium-low"
     )
     lessons_txt = (vault_dir / "lessons" / "Engineering Lessons and Anti-Patterns.md").read_text(
         encoding="utf-8"
@@ -579,14 +579,14 @@ def _run_cross_model_shift(root: Path, src_sim: Path) -> dict[str, Any]:
     }
 
     target_sim = SIMStore.carry_from(src_sim, root / "model_target" / "sim.json")
-    compat_struct = target_sim.check_transfer_compatibility("missing_atomic_utf8_and_decimal", "gemini-4-hydrogen-low")
-    compat_policy = target_sim.check_transfer_compatibility("opus_xml_multipass_delimiter_wrapper", "gemini-4-hydrogen-low")
+    compat_struct = target_sim.check_transfer_compatibility("missing_atomic_utf8_and_decimal", "gemini-4-helium-low")
+    compat_policy = target_sim.check_transfer_compatibility("opus_xml_multipass_delimiter_wrapper", "gemini-4-helium-low")
     compat_local = target_sim.check_transfer_compatibility("opus_xml_multipass_delimiter_wrapper", "local:qwen3.8-27b")
     toon = target_sim.query_toon_view(
         "atomic utf8 json formatting opus_xml_multipass_delimiter_wrapper",
         top_k=8,
         max_tokens=1200,
-        active_model_id="gemini-4-hydrogen-low",
+        active_model_id="gemini-4-helium-low",
         exclude_uncalibrated_policy=True,
     )
     policy_isolated = "opus_xml_multipass_delimiter_wrapper" not in toon
@@ -597,7 +597,7 @@ def _run_cross_model_shift(root: Path, src_sim: Path) -> dict[str, Any]:
         "scripts/response_fmt.py": _RESP_DIRECT_JSON_PY,
     }
     target_sim.record_attempt(
-        "gemini_hydrogen_direct_json_recalibration",
+        "gemini_helium_direct_json_recalibration",
         round=1,
         sample="m1",
         accepted=True,
@@ -606,7 +606,7 @@ def _run_cross_model_shift(root: Path, src_sim: Path) -> dict[str, Any]:
         predicted=["m1"],
         fixed=["m1"],
         domain="json_io",
-        model_id="gemini-4-hydrogen-low",
+        model_id="gemini-4-helium-low",
         coupling_scope="policy_coupled",
     )
     target_sim.save()
@@ -628,7 +628,7 @@ def _run_cross_model_shift(root: Path, src_sim: Path) -> dict[str, Any]:
     }
     return {
         "source_model": "claude-opus-5-5",
-        "target_models": ["gemini-4-hydrogen-low", "local:qwen3.8-27b"],
+        "target_models": ["gemini-4-helium-low", "local:qwen3.8-27b"],
         "arms": arms,
     }
 
@@ -649,7 +649,7 @@ def _measure_toon_compression(root: Path) -> dict[str, Any]:
             passed=1 if idx % 2 == 0 else 0,
             total=1,
             domain="telemetry_pipeline",
-            model_id="gemini-4-hydrogen-low",
+            model_id="gemini-4-helium-low",
         )
     archive.record_attempt(
         "atomic_utf8_and_retry_guard",
@@ -663,7 +663,7 @@ def _measure_toon_compression(root: Path) -> dict[str, Any]:
         passed=1,
         total=1,
         domain="telemetry_pipeline",
-        model_id="gemini-4-hydrogen-low",
+        model_id="gemini-4-helium-low",
     )
     archive.save()
     raw_json = json.dumps(archive.to_dict(), indent=2, ensure_ascii=False)
@@ -671,7 +671,7 @@ def _measure_toon_compression(root: Path) -> dict[str, Any]:
         "atomic utf8 retry guard telemetry pipeline",
         top_k=8,
         max_tokens=1200,
-        active_model_id="gemini-4-hydrogen-low",
+        active_model_id="gemini-4-helium-low",
     )
     raw_tokens = estimate_tokens(raw_json)
     toon_tokens = estimate_tokens(toon_view)

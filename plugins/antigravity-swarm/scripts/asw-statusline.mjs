@@ -55,20 +55,28 @@ function gauge(value) {
   return `${marks[index]}░`;
 }
 
+const GEMINI_TIERS = [
+  [/^Gemini(?:\s+([\d.]+))?\s+Helium(?:\s+\(([^)]+)\))?/i, "G-H"],
+  [/^Gemini\s+([\d.]+)\s+Carbon(?:\s+\(([^)]+)\))?/i, "G-C"],
+  [/^Gemini\s+([\d.]+)\s+Neon(?:\s+\(([^)]+)\))?/i, "G-N"],
+  [/^Gemini\s+([\d.]+)\s+Flash(?:\s+\(([^)]+)\))?/i, "G-f"],
+  [/^Gemini\s+([\d.]+)\s+Pro(?:\s+\(([^)]+)\))?/i, "G-p"],
+];
+
+function formatGeminiTier(text) {
+  for (const [pattern, badge] of GEMINI_TIERS) {
+    const match = text.match(pattern);
+    if (!match) continue;
+    const ver = match[1] ? ` ${match[1]}` : "";
+    return match[2] ? `${badge} (${match[2]})${ver}` : `${badge}${ver}`;
+  }
+  return null;
+}
+
 function modelName(model) {
   const raw = redactSecrets(model?.display_name ?? model?.id ?? "model");
   const text = String(raw).replace(/\s+/g, " ").trim();
-  const hydrogen = text.match(/^Gemini\s+([\d.]+)\s+Hydrogen(?:\s+\(([^)]+)\))?/i);
-  if (hydrogen) return hydrogen[2] ? `G-H (${hydrogen[2]}) ${hydrogen[1]}` : `G-H ${hydrogen[1]}`;
-  const carbon = text.match(/^Gemini\s+([\d.]+)\s+Carbon(?:\s+\(([^)]+)\))?/i);
-  if (carbon) return carbon[2] ? `G-C (${carbon[2]}) ${carbon[1]}` : `G-C ${carbon[1]}`;
-  const neon = text.match(/^Gemini\s+([\d.]+)\s+Neon(?:\s+\(([^)]+)\))?/i);
-  if (neon) return neon[2] ? `G-N (${neon[2]}) ${neon[1]}` : `G-N ${neon[1]}`;
-  const gemini = text.match(/^Gemini\s+([\d.]+)\s+Flash(?:\s+\(([^)]+)\))?/i);
-  if (gemini) return gemini[2] ? `G-f (${gemini[2]}) ${gemini[1]}` : `G-f ${gemini[1]}`;
-  const pro = text.match(/^Gemini\s+([\d.]+)\s+Pro(?:\s+\(([^)]+)\))?/i);
-  if (pro) return pro[2] ? `G-p (${pro[2]}) ${pro[1]}` : `G-p ${pro[1]}`;
-  return text.replace(/^Gemini/i, "G").trim();
+  return formatGeminiTier(text) ?? text.replace(/^Gemini/i, "G").trim();
 }
 
 function contextLine(payload) {
@@ -147,9 +155,9 @@ function remainingGauge(value) {
 
 function compactQuotaModelName(value) {
   const text = modelName({ display_name: redactSecrets(value) });
-  const tier = text.match(/^(G-[fpHCN]) \(([^)]+)\) [\d.]+$/);
+  const tier = text.match(/^(G-[fpHCN]) \(([^)]+)\)(?: [\d.]+)?$/);
   if (tier) return `${tier[1]}(${tier[2][0].toUpperCase()})`;
-  const plain = text.match(/^(G-[fpHCN]) [\d.]+$/);
+  const plain = text.match(/^(G-[fpHCN])(?: [\d.]+)?$/);
   if (plain) return plain[1];
   return text.split(/\s+/).slice(0, 2).join("-");
 }

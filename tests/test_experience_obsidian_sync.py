@@ -336,7 +336,7 @@ class TestSkillsAndRouting(unittest.TestCase):
                 self.assertIn("Gemini 4 Carbon", content)
                 self.assertIn("Claude Opus 5.5", content)
                 self.assertIn("Gemini 4 Neon", content)
-                self.assertIn("Gemini 4 Hydrogen", content)
+                self.assertIn("Gemini 4 Helium", content)
                 self.assertIsNone(self._LEGACY_PATTERN.search(content), f"{skill_path} still contains legacy tier name")
 
             # Check skill-router mentions asw-harness-adapt
@@ -406,7 +406,7 @@ class TestSkillsAndRouting(unittest.TestCase):
             self.assertNotIn("write_file", tools_lines[0], f"{readonly_agent} must NOT grant write_file")
             self.assertNotIn("edit_file", tools_lines[0], f"{readonly_agent} must NOT grant edit_file")
 
-        # M4: asw-librarian runs on Gemini 4 Hydrogen Low (flash, low thinking, read-only, <= 250 tokens)
+        # M4: asw-librarian runs on Gemini 4 Helium Low (flash, low thinking, read-only, <= 250 tokens)
         lib_md = (agent_dirs[0] / "asw-librarian.md").read_text(encoding="utf-8")
         self.assertIn("subagent: true", lib_md)
         self.assertIn("mainAgent: false", lib_md)
@@ -416,7 +416,7 @@ class TestSkillsAndRouting(unittest.TestCase):
 
         lib_toml_raw = (agent_dirs[0] / "asw-librarian.toml").read_text(encoding="utf-8")
         lib_toml = tomllib.loads(lib_toml_raw)
-        self.assertEqual(lib_toml.get("model"), "gemini-4-hydrogen-low")
+        self.assertEqual(lib_toml.get("model"), "gemini-4-helium-low")
         self.assertEqual(lib_toml.get("thinking_level"), "low")
         self.assertEqual(lib_toml.get("sandbox_mode"), "read-only")
 

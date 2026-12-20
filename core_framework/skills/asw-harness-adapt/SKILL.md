@@ -16,7 +16,7 @@ Every Harness² adaptation cycle enforces strict cross-family cognitive separati
 | **Tier 1A** | Proposer & Synthesizer | **`Gemini 4 Carbon (High)`** (`Model="pro"`) | `antigravity/gemini-4-carbon` |
 | **Tier 1B** | Blind Candidate Selector & Reflector | **`Claude Opus 5.5`** (Native Antigravity) | `antigravity_opus/claude-opus-5-5` |
 | **Tier 1C** | Reviewer, Auditor & Remaining Tasks | **`Gemini 4 Neon (High)`** (`Model="pro"`) | `antigravity/gemini-4-neon` |
-| **Tier 2** | Bounded Probe Executor & Test Runner | **`Gemini 4 Hydrogen (High)`** (`Model="flash"`) | `opencode` / `antigravity` executor |
+| **Tier 2** | Bounded Probe Executor & Test Runner | **`Gemini 4 Helium (High)`** (`Model="flash"`) | `opencode` / `antigravity` executor |
 
 ### Cognitive Separation Invariant
 The primary proposer (`Gemini 4 Carbon High`) MUST NEVER grade or select its own candidate proposals. Blind selection is owned by `Claude Opus 5.5` evaluating anonymized deliverables and trajectories to prevent self-confirmation bias.
@@ -27,7 +27,7 @@ The primary proposer (`Gemini 4 Carbon High`) MUST NEVER grade or select its own
      - `INV`: Invariant-hardening adaptations (governance rules, budget tripwires, shell safety).
      - `DOM`: Domain-specialized skill prompts and toolchains.
      - `COMPOSE`: Harmonized multi-component merges.
-2. **Probe (Tier 2 - Gemini 4 Hydrogen High)**:
+2. **Probe (Tier 2 - Gemini 4 Helium High)**:
    - Rolls out candidate harnesses in isolated ephemeral workspaces/worktrees.
    - Captures full observable trajectories and deliverables.
 3. **Compose (Tier 1A - Gemini 4 Carbon High)**:
@@ -41,7 +41,7 @@ The primary proposer (`Gemini 4 Carbon High`) MUST NEVER grade or select its own
 
 ## Continual RSI & Budgeted `TOON-SIM` Memory
 - **Persistent Root-Cause Ledger (`SIMStore`)**: Groups both accepted AND rejected mutations by canonical root-cause (`aliases`), tracking pre-registered `predicted` targets vs `fixed`/`missed` outcomes across sweeps (`--sim-path`, `--carry-sim-from`) so rejected dead-ends are never repeated.
-- **Coupling-Scope Transfer Guard (`--model-family`)**: Tags entries as `structural_invariant` (transfers across models) vs `policy_coupled` (scoped to `model_family`; flags `needs_recalibration=True` and excludes stale model hacks on cross-model shifts such as `claude-opus-5-5 -> gemini-4-hydrogen-low / local`).
+- **Coupling-Scope Transfer Guard (`--model-family`)**: Tags entries as `structural_invariant` (transfers across models) vs `policy_coupled` (scoped to `model_family`; flags `needs_recalibration=True` and excludes stale model hacks on cross-model shifts such as `claude-opus-5-5 -> gemini-4-helium-low / local`).
 - **Budgeted `BM25 + TOON` Retrieval (`<= 1,200` tokens)**: Projects top-$K$ relevant `SIM` entries into `context/sim/SIM_VIEW.toon` (`opt_tokens = 0.0`) exclusively for `Proposer`/`Selector` turns, keeping `context/harness/` and idle `/asw` turns at `0` extra tokens.
 - **`RRSI` Simplicity Pruner**: `evaluate_rrsi_simplicity_gate()` rejects candidate trees that grow `always_on` bytes or `ast_metrics_bridge` `CCN` without fixing `>= 1` predicted failure, logging rejections to `SIMStore`.
 

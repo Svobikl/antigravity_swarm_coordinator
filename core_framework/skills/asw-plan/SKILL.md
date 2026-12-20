@@ -11,10 +11,10 @@ You are the planner, not an implementer. Refuse implementation while this skill 
 
 ## Quad-Model Cognitive Role (Adaptive Profile-Aware)
 Follow the routed `ADAPTIVE EFFORT ROUTING` profile (`C0_NANO..C3_FRONTIER`):
-- **`C0_NANO` / `C1_LIGHT` (Lightweight & Web-Lookup Plans):** Plan inline/compact (`Gemini 4 Hydrogen Low/Medium`), skipping `Gemini 4 Carbon (High)` and `Claude Opus 5.5` unless the 5-trigger Safety Cascade fires.
-- **`C2_STANDARD` (Multi-File Features):** Plan and review on **`Gemini 4 Neon (High)` (`Model="pro"`)** + `invoke_opus_reviewer.py`, executing leaves on **`Gemini 4 Hydrogen (High)` (`Model="flash"`)**.
-- **`C3_FRONTIER` or `/asw-xhigh` (`asw_xhigh`):** Author high-risk/complex plans on **Tier 1A (`Gemini 4 Carbon High` / `Model="pro"`)** and run mandatory **Pre-Execution Plan Opposition Review** via **Tier 1B (`Claude Opus 5.5`)** before dispatching **Tier 2 (`Gemini 4 Hydrogen High`)**.
-- **External Web / Doc Research (`asw-librarian`):** Always delegate external docs, release notes, and web lookups to `asw-librarian` on **`Gemini 4 Hydrogen (Low)` (`Model="flash"`, `thinking_level="low"`, read-only)** — never burn `Carbon High`.
+- **`C0_NANO` / `C1_LIGHT` (Lightweight & Web-Lookup Plans):** Plan inline/compact (`Gemini 4 Helium Low/Medium`), skipping `Gemini 4 Carbon (High)` and `Claude Opus 5.5` unless the 5-trigger Safety Cascade fires.
+- **`C2_STANDARD` (Multi-File Features):** Plan and review on **`Gemini 4 Neon (High)` (`Model="pro"`)** + `invoke_opus_reviewer.py`, executing leaves on **`Gemini 4 Helium (High)` (`Model="flash"`)**.
+- **`C3_FRONTIER` or `/asw-xhigh` (`asw_xhigh`):** Author high-risk/complex plans on **Tier 1A (`Gemini 4 Carbon High` / `Model="pro"`)** and run mandatory **Pre-Execution Plan Opposition Review** via **Tier 1B (`Claude Opus 5.5`)** before dispatching **Tier 2 (`Gemini 4 Helium High`)**.
+- **External Web / Doc Research (`asw-librarian`):** Always delegate external docs, release notes, and web lookups to `asw-librarian` on **`Gemini 4 Helium (Low)` (`Model="flash"`, `thinking_level="low"`, read-only)** — never burn `Carbon High`.
 
 ## Pre-Execution Plan Opposition Gate (Claude Opus 5.5 / Adaptive)
 Before execution waves start on **`C2_STANDARD`**, **`C3_FRONTIER`**, or **`/asw-xhigh`**, audit the plan with `python .antigravity/scripts/bmad_lint_spine.py --file .asw/plans/<slug>.md --mode plan-contract` and `python .antigravity/scripts/invoke_opus_reviewer.py --mode plan-review --plan .asw/plans/<slug>.md --output .asw/reviews/<slug>-opus-plan-review.md` (paired with native `asw-plan-audit` on `C3_FRONTIER` / `/asw-xhigh`). (`C0_NANO`/`C1_LIGHT` plans stay inline/compact unless escalated.)

@@ -563,7 +563,7 @@ class TestDecisionRouter(unittest.TestCase):
             res = self.router.route_prompt(op_prompt)
             self.assertEqual(res["execution_mode"], "mode_0", f"Expected mode_0 for {op_prompt!r}, got {res}")
             self.assertEqual(res["choice"], "mode_0")
-            self.assertEqual(res["recommended_tier"], "hydrogen_implement_tdd")
+            self.assertEqual(res["recommended_tier"], "helium_implement_tdd")
             self.assertFalse(res["requires_subagent_plan_wave"])
 
         # Negative cases: creation verb or GUI keyword suppresses mode_0
@@ -582,7 +582,7 @@ class TestDecisionRouter(unittest.TestCase):
             res_rb = self.router.route_prompt(rb_prompt)
             self.assertEqual(res_rb["execution_mode"], "mode_4", f"Expected mode_4 for {rb_prompt!r}, got {res_rb}")
             self.assertEqual(res_rb["choice"], "mode_4")
-            self.assertEqual(res_rb["recommended_tier"], "hydrogen_implement_tdd")
+            self.assertEqual(res_rb["recommended_tier"], "helium_implement_tdd")
 
         # Negative case: question about rollback stays mode_1
         res_q = self.router.route_prompt("What is a rollback strategy?")
@@ -746,7 +746,7 @@ class TestDecisionRouter(unittest.TestCase):
             res_down = loop_router.route_prompt("Implement auth, add tests, and update docs")
             self.assertEqual(res_down["backend"], "laya_daemon")
             self.assertEqual(res_down["choice"], "mode_0")
-            self.assertEqual(res_down["recommended_tier"], "hydrogen_implement_tdd")
+            self.assertEqual(res_down["recommended_tier"], "helium_implement_tdd")
             self.assertFalse(res_down["requires_subagent_plan_wave"])
         finally:
             server.shutdown()
@@ -1899,7 +1899,7 @@ class TestDecisionRouter(unittest.TestCase):
                 self.assertEqual(er["topology"], "solo_fast")
                 self.assertLess(er["difficulty_score"], 0.22)
                 self.assertIsNone(er["planner_tier"])
-                self.assertEqual(er["executor_tier"], "Gemini 4 Hydrogen (Low)")
+                self.assertEqual(er["executor_tier"], "Gemini 4 Helium (Low)")
                 self.assertEqual(er["executor_model"], "flash_lite")
                 self.assertEqual(er["reviewer_mode"], "deterministic_only")
                 self.assertEqual(er["effort_level"], "low")
@@ -1917,7 +1917,7 @@ class TestDecisionRouter(unittest.TestCase):
                 self.assertEqual(er["topology"], "solo_fast")
                 self.assertLess(er["difficulty_score"], 0.22)
                 self.assertIsNone(er["planner_tier"])
-                self.assertEqual(er["executor_tier"], "Gemini 4 Hydrogen (Low)")
+                self.assertEqual(er["executor_tier"], "Gemini 4 Helium (Low)")
                 self.assertEqual(er["executor_model"], "flash")
                 self.assertEqual(er["cod_budget"], "low")
                 self.assertEqual(er["reviewer_mode"], "deterministic_only")
@@ -1929,7 +1929,7 @@ class TestDecisionRouter(unittest.TestCase):
         self.assertGreaterEqual(complex_er["difficulty_score"], 0.22)
 
     def test_adaptive_m2_c1_light_bounded_tasks(self):
-        """M2: C1_LIGHT (0.22 <= d < 0.50) uses inline_compact, Hydrogen low/med, and Neon Low asw-reviewer-lite."""
+        """M2: C1_LIGHT (0.22 <= d < 0.50) uses inline_compact, Helium low/med, and Neon Low asw-reviewer-lite."""
         light_prompts = (
             "Fix off-by-one bug in parser.py",
             "Add --verbose CLI flag to cli.py and update unit test",

@@ -562,7 +562,7 @@ def _build_benchmark_payloads() -> list[tuple[str, str, Any]]:
     subagent_usage_ledger = [
         {
             "agent_id": f"leaf-worker-{i:02d}",
-            "model": "gemini-4-hydrogen" if i % 2 == 0 else "gemini-4-neon",
+            "model": "gemini-4-helium" if i % 2 == 0 else "gemini-4-neon",
             "input_tokens": 1200 + i * 150,
             "cache_read": 8000 + i * 400,
             "output_tokens": 180 + i * 12,
@@ -607,7 +607,7 @@ def _build_benchmark_payloads() -> list[tuple[str, str, Any]]:
     fallback_nested_config = {
         "schema_version": 4,
         "routing": {
-            "tiers": {"pro": "gemini-4-neon-high", "flash": "gemini-4-hydrogen"},
+            "tiers": {"pro": "gemini-4-neon-high", "flash": "gemini-4-helium"},
             "limits": {"max_subagents": 4, "receipt_tokens": 250},
         },
         "gates": {"sting_threshold": 0.75, "require_frozen_contract": True},

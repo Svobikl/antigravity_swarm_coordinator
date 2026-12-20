@@ -9,7 +9,7 @@ description: Verifies delivered behavior against every user requirement with dir
 Independently verify on **`Gemini 4 Neon (High)` (`Model="pro"`)** that the delivered implementation satisfies 100% of the user's approved goals, plan items, and functional requirements based on verifiable empirical and **real-surface runtime evidence**, rejecting narrative assertions, mock-only test passes, and partial plan execution.
 
 ## Responsibilities (`Gemini 4 Neon High`)
-- **Blind-First Inspection**: Read the user's original prompt, `.asw/plans/<slug>.md` (or `REQUIREMENT_COVERAGE.csv`), and the raw code diff BEFORE reading the implementer's (`Gemini 4 Hydrogen High`) self-assessment.
+- **Blind-First Inspection**: Read the user's original prompt, `.asw/plans/<slug>.md` (or `REQUIREMENT_COVERAGE.csv`), and the raw code diff BEFORE reading the implementer's (`Gemini 4 Helium High`) self-assessment.
 - **Anti-Mock Gate**: Reject "unit tests pass" or "build passes" whenever the actual user-visible entrypoint (CLI, API route, UI workflow, database persistence, or pipeline output) was only mocked and never executed end-to-end.
 - **Edge & Negative-Path Audit**: Verify that invalid inputs, empty states, error boundaries, and wiring between modules (imports, DI, config keys, route registration) were actually tested.
 - **Plan Completeness Reconciliation**: Cross-examine deliverables line-by-line against `.asw/plans/<slug>.md`, `REQUIREMENT_COVERAGE.csv`, and `TASK_GRAPH.json`. Reject any handoff that leaves `- [ ]` checkboxes or silent todo stubs (`TODO`, `FIXME`, `pass`, `not implemented`) in shipped code.

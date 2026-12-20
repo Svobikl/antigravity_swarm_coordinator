@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Model-agnostic OpenAI-compatible local Hydrogen runner with mid-run fallback.
+"""Model-agnostic OpenAI-compatible local Helium runner with mid-run fallback.
 
 Discovers or validates loopback/local OpenAI-compatible LLM endpoints via
 omniroute_guard, scrubs secrets before dispatch, executes bounded chat
-completions, and emits structured FALLBACK_TO_HYDROGEN JSON on startup offline,
+completions, and emits structured FALLBACK_TO_HELIUM JSON on startup offline,
 opt-out, or any mid-run connection/HTTP/timeout/parse failure.
 """
 from __future__ import annotations
@@ -38,11 +38,11 @@ def _import_omniroute_guard() -> Any:
 
 
 def _is_auto_enabled(og: Any, config: dict[str, Any] | None = None) -> bool:
-    env_auto = os.environ.get("ASW_LOCAL_HYDROGEN_AUTO")
+    env_auto = os.environ.get("ASW_LOCAL_HELIUM_AUTO")
     if env_auto is not None and env_auto.strip():
         return env_auto.strip().lower() not in ("0", "false", "no", "off", "disabled")
-    cfg = og._load_local_hydrogen_config() if config is None else config
-    return bool(cfg.get("local_hydrogen_auto", True))
+    cfg = og._load_local_helium_config() if config is None else config
+    return bool(cfg.get("local_helium_auto", True))
 
 
 def _fallback_result(
@@ -53,8 +53,8 @@ def _fallback_result(
     error: str | None = None,
 ) -> dict[str, Any]:
     res: dict[str, Any] = {
-        "status": "FALLBACK_TO_HYDROGEN",
-        "fallback_model": "gemini-4-hydrogen",
+        "status": "FALLBACK_TO_HELIUM",
+        "fallback_model": "gemini-4-helium",
         "fallback_subagent_model": "flash",
         "endpoint": endpoint,
         "model": model,
@@ -97,20 +97,20 @@ def _extract_completion_content(parsed: Any) -> str | None:
     return None
 
 
-def discover_local_hydrogen(*, timeout: float = 0.35) -> dict[str, Any]:
+def discover_local_helium(*, timeout: float = 0.35) -> dict[str, Any]:
     """Run zero-payload discovery across standard local OpenAI-compatible ports."""
     og = _import_omniroute_guard()
     return og.discover_local_model_endpoints(timeout=timeout)
 
 
-def probe_local_hydrogen(
+def probe_local_helium(
     *,
     endpoint: str | None = None,
     timeout: float = 0.35,
     dns_resolver: Any | None = None,
     config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Probe an explicit local/LAN endpoint or auto-discover active local Hydrogen target."""
+    """Probe an explicit local/LAN endpoint or auto-discover active local Helium target."""
     og = _import_omniroute_guard()
     if endpoint is not None:
         validated = og._validate_custom_local_endpoint(
@@ -121,12 +121,12 @@ def probe_local_hydrogen(
         if not _is_auto_enabled(og, config=config):
             return {
                 "active": False,
-                "status": "LOCAL_HYDROGEN_DISABLED",
+                "status": "LOCAL_HELIUM_DISABLED",
                 "endpoint": None,
                 "model": None,
                 "models": [],
                 "server": None,
-                "fallback_model": "gemini-4-hydrogen",
+                "fallback_model": "gemini-4-helium",
                 "fallback_subagent_model": "flash",
                 "reason": "disabled_by_config",
                 "payload_bytes_sent": 0,
@@ -145,12 +145,12 @@ def probe_local_hydrogen(
         active = online and len(models) > 0
         return {
             "active": active,
-            "status": "LOCAL_HYDROGEN_ACTIVE" if active else "LOCAL_HYDROGEN_FALLBACK",
+            "status": "LOCAL_HELIUM_ACTIVE" if active else "LOCAL_HELIUM_FALLBACK",
             "endpoint": base_url if active else None,
             "model": models[0] if active else None,
             "models": models,
             "server": "custom" if active else None,
-            "fallback_model": "gemini-4-hydrogen",
+            "fallback_model": "gemini-4-helium",
             "fallback_subagent_model": "flash",
             "reason": "local_server_detected" if active else ("no_models_loaded" if online else "no_local_server_online"),
             "payload_bytes_sent": 0,
@@ -166,7 +166,7 @@ def probe_local_hydrogen(
             "rejected_urls": [],
         }
 
-    return og.resolve_local_hydrogen_target(
+    return og.resolve_local_helium_target(
         timeout=timeout,
         dns_resolver=dns_resolver,
         config=config,
@@ -237,95 +237,77 @@ def _post_chat_completions(
                 pass
 
 
-def run_local_hydrogen_task(
-    task: str,
+def _resolve_explicit_target(
+    og: Any,
     *,
-    system: str | None = None,
-    context_files: list[str | Path] | tuple[str | Path, ...] | None = None,
-    endpoint: str | None = None,
-    model: str | None = None,
-    timeout: float = 30.0,
-    probe_timeout: float = 0.35,
-    max_tokens: int = 2048,
-    temperature: float = 0.2,
-    dns_resolver: Any | None = None,
-    config: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Execute a secret-scrubbed task on a local OpenAI-compatible LLM with mid-run fallback."""
-    if not isinstance(task, str) or not task.strip():
-        raise ValueError("task must be a non-empty string.")
+    validated_explicit: dict[str, Any],
+    resolved_model: str | None,
+    eff_probe_timeout: float,
+    dns_resolver: Any | None,
+) -> tuple[str | None, str | None, dict[str, Any] | None, dict[str, Any] | None]:
+    base_url = og._normalize_openai_base_url(str(validated_explicit["endpoint"]))
+    if resolved_model is not None:
+        return base_url, resolved_model, validated_explicit, None
+    probe = og.probe_custom_local_endpoint(
+        str(validated_explicit["endpoint"]),
+        user_provided=True,
+        timeout=eff_probe_timeout,
+        dns_resolver=dns_resolver,
+    )
+    if not probe.get("daemon_online"):
+        return None, None, None, _fallback_result(reason="no_local_server_online", endpoint=base_url, model=None)
+    models = list(probe.get("models") or [])
+    if not models:
+        return None, None, None, _fallback_result(reason="no_models_loaded", endpoint=base_url, model=None)
+    return base_url, str(models[0]), validated_explicit, None
 
-    og = _import_omniroute_guard()
 
-    validated_explicit: dict[str, Any] | None = None
-    if endpoint is not None:
-        validated_explicit = og._validate_custom_local_endpoint(
-            endpoint,
-            user_provided=True,
-            dns_resolver=dns_resolver,
-        )
-
-    if not _is_auto_enabled(og, config=config):
-        return _fallback_result(
-            reason="disabled_by_config",
+def _resolve_auto_target(
+    og: Any,
+    *,
+    resolved_model: str | None,
+    eff_probe_timeout: float,
+    dns_resolver: Any | None,
+    config: dict[str, Any] | None,
+) -> tuple[str | None, str | None, dict[str, Any] | None, dict[str, Any] | None]:
+    resolved = og.resolve_local_helium_target(
+        timeout=eff_probe_timeout,
+        dns_resolver=dns_resolver,
+        config=config,
+    )
+    if not resolved.get("active") or not resolved.get("endpoint"):
+        err = _fallback_result(
+            reason=str(resolved.get("reason") or "no_local_server_online"),
             endpoint=None,
             model=None,
         )
+        return None, None, None, err
+    base_url = str(resolved["endpoint"])
+    if resolved_model is None:
+        cand_model = resolved.get("model")
+        if not isinstance(cand_model, str) or not cand_model.strip():
+            return None, None, None, _fallback_result(reason="no_models_loaded", endpoint=base_url, model=None)
+        resolved_model = cand_model.strip()
+    validated_target = og._validate_custom_local_endpoint(
+        base_url,
+        user_provided=True,
+        dns_resolver=dns_resolver,
+    )
+    return base_url, resolved_model, validated_target, None
 
-    user_prompt = _build_scrubbed_user_prompt(og, task, context_files)
-    scrubbed_system = og.scrub_secrets_for_external_review(system) if system else ""
 
-    eff_post_timeout = max(0.1, float(timeout))
-    eff_probe_timeout = min(float(probe_timeout), eff_post_timeout) if float(timeout) > 0 else float(probe_timeout)
-    if eff_probe_timeout <= 0:
-        eff_probe_timeout = 0.35
-
-    base_url: str | None = None
-    resolved_model: str | None = model.strip() if isinstance(model, str) and model.strip() else None
-    validated_target: dict[str, Any] | None = validated_explicit
-
-    if endpoint is not None and validated_explicit is not None:
-        base_url = og._normalize_openai_base_url(str(validated_explicit["endpoint"]))
-        if resolved_model is None:
-            probe = og.probe_custom_local_endpoint(
-                str(validated_explicit["endpoint"]),
-                user_provided=True,
-                timeout=eff_probe_timeout,
-                dns_resolver=dns_resolver,
-            )
-            if not probe.get("daemon_online"):
-                return _fallback_result(reason="no_local_server_online", endpoint=base_url, model=None)
-            models = list(probe.get("models") or [])
-            if not models:
-                return _fallback_result(reason="no_models_loaded", endpoint=base_url, model=None)
-            resolved_model = str(models[0])
-    else:
-        resolved = og.resolve_local_hydrogen_target(
-            timeout=eff_probe_timeout,
-            dns_resolver=dns_resolver,
-            config=config,
-        )
-        if not resolved.get("active") or not resolved.get("endpoint"):
-            return _fallback_result(
-                reason=str(resolved.get("reason") or "no_local_server_online"),
-                endpoint=None,
-                model=None,
-            )
-        base_url = str(resolved["endpoint"])
-        if resolved_model is None:
-            cand_model = resolved.get("model")
-            if not isinstance(cand_model, str) or not cand_model.strip():
-                return _fallback_result(reason="no_models_loaded", endpoint=base_url, model=None)
-            resolved_model = cand_model.strip()
-        validated_target = og._validate_custom_local_endpoint(
-            base_url,
-            user_provided=True,
-            dns_resolver=dns_resolver,
-        )
-
-    if not base_url or not resolved_model or validated_target is None:
-        return _fallback_result(reason="no_local_server_online", endpoint=base_url, model=resolved_model)
-
+def _execute_local_completion_request(
+    og: Any,
+    *,
+    base_url: str,
+    resolved_model: str,
+    validated_target: dict[str, Any],
+    user_prompt: str,
+    scrubbed_system: str,
+    max_tokens: int,
+    temperature: float,
+    eff_post_timeout: float,
+) -> tuple[str | None, float, dict[str, Any] | None]:
     chat_url = _chat_completions_url(base_url)
     connect_url, host_header = og._build_pinned_probe_request(chat_url, validated_target)
 
@@ -351,14 +333,14 @@ def run_local_hydrogen_task(
             host_header=host_header,
         )
     except (TimeoutError, socket.timeout) as exc:
-        return _fallback_result(
+        return None, 0.0, _fallback_result(
             reason="timeout",
             endpoint=base_url,
             model=resolved_model,
             error=str(exc),
         )
     except (http.client.HTTPException, OSError, UnicodeDecodeError, ValueError) as exc:
-        return _fallback_result(
+        return None, 0.0, _fallback_result(
             reason="connection_error",
             endpoint=base_url,
             model=resolved_model,
@@ -367,13 +349,23 @@ def run_local_hydrogen_task(
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     if status_code < 200 or status_code >= 300:
-        return _fallback_result(
+        return None, elapsed_ms, _fallback_result(
             reason=f"http_{status_code}",
             endpoint=base_url,
             model=resolved_model,
             error=raw_body[:240] if raw_body else f"HTTP {status_code}",
         )
+    return raw_body, elapsed_ms, None
 
+
+def _parse_and_record_local_completion(
+    *,
+    base_url: str,
+    resolved_model: str,
+    raw_body: str | None,
+    elapsed_ms: float,
+    user_prompt: str,
+) -> dict[str, Any]:
     if not raw_body or not raw_body.strip():
         return _fallback_result(
             reason="empty_response",
@@ -419,6 +411,114 @@ def run_local_hydrogen_task(
         output_chars=len(content),
     )
     return result
+
+
+def _compute_effective_timeouts(timeout: float, probe_timeout: float) -> tuple[float, float]:
+    eff_post_timeout = max(0.1, float(timeout))
+    eff_probe_timeout = min(float(probe_timeout), eff_post_timeout) if float(timeout) > 0 else float(probe_timeout)
+    if eff_probe_timeout <= 0:
+        eff_probe_timeout = 0.35
+    return eff_post_timeout, eff_probe_timeout
+
+
+def _resolve_target_endpoint_and_model(
+    og: Any,
+    *,
+    endpoint: str | None,
+    validated_explicit: dict[str, Any] | None,
+    model: str | None,
+    eff_probe_timeout: float,
+    dns_resolver: Any | None,
+    config: dict[str, Any] | None,
+) -> tuple[str | None, str | None, dict[str, Any] | None, dict[str, Any] | None]:
+    resolved_model: str | None = model.strip() if isinstance(model, str) and model.strip() else None
+    if endpoint is not None and validated_explicit is not None:
+        base_url, resolved_model, validated_target, target_err = _resolve_explicit_target(
+            og,
+            validated_explicit=validated_explicit,
+            resolved_model=resolved_model,
+            eff_probe_timeout=eff_probe_timeout,
+            dns_resolver=dns_resolver,
+        )
+    else:
+        base_url, resolved_model, validated_target, target_err = _resolve_auto_target(
+            og,
+            resolved_model=resolved_model,
+            eff_probe_timeout=eff_probe_timeout,
+            dns_resolver=dns_resolver,
+            config=config,
+        )
+    if target_err is not None:
+        return None, None, None, target_err
+    if not base_url or not resolved_model or validated_target is None:
+        return None, None, None, _fallback_result(reason="no_local_server_online", endpoint=base_url, model=resolved_model)
+    return base_url, resolved_model, validated_target, None
+
+
+def run_local_helium_task(
+    task: str,
+    *,
+    system: str | None = None,
+    context_files: list[str | Path] | tuple[str | Path, ...] | None = None,
+    endpoint: str | None = None,
+    model: str | None = None,
+    timeout: float = 30.0,
+    probe_timeout: float = 0.35,
+    max_tokens: int = 2048,
+    temperature: float = 0.2,
+    dns_resolver: Any | None = None,
+    config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Execute a secret-scrubbed task on a local OpenAI-compatible LLM with mid-run fallback."""
+    if not isinstance(task, str) or not task.strip():
+        raise ValueError("task must be a non-empty string.")
+
+    og = _import_omniroute_guard()
+    validated_explicit = (
+        og._validate_custom_local_endpoint(endpoint, user_provided=True, dns_resolver=dns_resolver)
+        if endpoint is not None
+        else None
+    )
+    if not _is_auto_enabled(og, config=config):
+        return _fallback_result(reason="disabled_by_config", endpoint=None, model=None)
+
+    user_prompt = _build_scrubbed_user_prompt(og, task, context_files)
+    scrubbed_system = og.scrub_secrets_for_external_review(system) if system else ""
+    eff_post_timeout, eff_probe_timeout = _compute_effective_timeouts(timeout, probe_timeout)
+
+    base_url, resolved_model, validated_target, target_err = _resolve_target_endpoint_and_model(
+        og,
+        endpoint=endpoint,
+        validated_explicit=validated_explicit,
+        model=model,
+        eff_probe_timeout=eff_probe_timeout,
+        dns_resolver=dns_resolver,
+        config=config,
+    )
+    if target_err is not None or not base_url or not resolved_model or validated_target is None:
+        return target_err or _fallback_result(reason="no_local_server_online", endpoint=base_url, model=resolved_model)
+
+    raw_body, elapsed_ms, exec_err = _execute_local_completion_request(
+        og,
+        base_url=base_url,
+        resolved_model=resolved_model,
+        validated_target=validated_target,
+        user_prompt=user_prompt,
+        scrubbed_system=scrubbed_system,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        eff_post_timeout=eff_post_timeout,
+    )
+    if exec_err is not None:
+        return exec_err
+
+    return _parse_and_record_local_completion(
+        base_url=base_url,
+        resolved_model=resolved_model,
+        raw_body=raw_body,
+        elapsed_ms=elapsed_ms,
+        user_prompt=user_prompt,
+    )
 
 
 def record_token_usage(
@@ -473,11 +573,11 @@ def record_token_usage(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Model-agnostic OpenAI-compatible local Hydrogen runner with mid-run fallback."
+        description="Model-agnostic OpenAI-compatible local Helium runner with mid-run fallback."
     )
-    parser.add_argument("--probe", action="store_true", help="Probe active local Hydrogen target with 0 payload bytes.")
+    parser.add_argument("--probe", action="store_true", help="Probe active local Helium target with 0 payload bytes.")
     parser.add_argument("--discover", action="store_true", help="Discover all standard local LLM servers with 0 payload bytes.")
-    parser.add_argument("--task", default=None, help="Task prompt string to run on local Hydrogen model.")
+    parser.add_argument("--task", default=None, help="Task prompt string to run on local Helium model.")
     parser.add_argument("--task-file", type=Path, default=None, help="Path to UTF-8 file containing task prompt.")
     parser.add_argument("--system", default=None, help="Optional system prompt.")
     parser.add_argument(
@@ -498,13 +598,13 @@ def main(argv: list[str] | None = None) -> int:
     og = _import_omniroute_guard()
     try:
         if args.discover:
-            res = discover_local_hydrogen(timeout=min(float(args.timeout), 1.0) if args.timeout > 0 else 0.35)
+            res = discover_local_helium(timeout=min(float(args.timeout), 1.0) if args.timeout > 0 else 0.35)
             print(json.dumps(res, indent=2))
             return 0
 
         if args.probe:
             probe_to = min(float(args.timeout), 1.0) if args.timeout > 0 else 0.35
-            res = probe_local_hydrogen(endpoint=args.endpoint, timeout=probe_to)
+            res = probe_local_helium(endpoint=args.endpoint, timeout=probe_to)
             print(json.dumps(res, indent=2))
             return 0
 
@@ -521,7 +621,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.print_help()
             return 1
 
-        res = run_local_hydrogen_task(
+        res = run_local_helium_task(
             combined_task,
             system=args.system,
             context_files=args.context_files,

@@ -413,7 +413,7 @@ class TestQualityBenchmark(unittest.TestCase):
             s_trs = []
             tier_specs = [
                 ("planner", "gemini-4-carbon", {"input_tokens": 400, "cache_read_input_tokens": 1000, "output_tokens": 120}),
-                ("implementer", "gemini-4-hydrogen", {"input_tokens": 600, "cache_read_input_tokens": 2000, "output_tokens": 200}),
+                ("implementer", "gemini-4-helium", {"input_tokens": 600, "cache_read_input_tokens": 2000, "output_tokens": 200}),
                 ("reviewer", "gemini-4-neon", {"input_tokens": 300, "cache_read_input_tokens": 1000, "output_tokens": 80}),
                 ("opus_reviewer", "claude-opus-5-5", {"input_tokens": 200, "cache_read_input_tokens": 800, "cache_creation_input_tokens": 400, "output_tokens": 60}),
             ]
@@ -502,7 +502,7 @@ class TestQualityBenchmark(unittest.TestCase):
         swarm_by_model = report["arms"]["swarm"]["tokens_by_model"]
         self.assertEqual(
             set(swarm_by_model.keys()),
-            {"gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "claude-opus-5-5"},
+            {"gemini-4-carbon", "gemini-4-neon", "gemini-4-helium", "claude-opus-5-5"},
         )
         self.assertAlmostEqual(swarm_by_model["claude-opus-5-5"]["effective_tokens"], expected_opus_eff, places=4)
         self.assertAlmostEqual(swarm_by_model["gemini-4-neon"]["effective_tokens"], expected_neon_eff, places=4)
@@ -539,7 +539,7 @@ class TestQualityBenchmark(unittest.TestCase):
                     "tokens_by_model": {
                         "gemini-4-carbon": {"raw_tokens": 180000, "effective_tokens": 110000.0},
                         "gemini-4-neon": {"raw_tokens": 0, "effective_tokens": 0.0},
-                        "gemini-4-hydrogen": {"raw_tokens": 0, "effective_tokens": 0.0},
+                        "gemini-4-helium": {"raw_tokens": 0, "effective_tokens": 0.0},
                         "claude-opus-5-5": {"raw_tokens": 0, "effective_tokens": 0.0},
                     },
                     "per_task": {
@@ -562,7 +562,7 @@ class TestQualityBenchmark(unittest.TestCase):
                     "tokens_by_model": {
                         "gemini-4-carbon": {"raw_tokens": 20000, "effective_tokens": 12000.0},
                         "gemini-4-neon": {"raw_tokens": 15000, "effective_tokens": 8000.0},
-                        "gemini-4-hydrogen": {"raw_tokens": 50000, "effective_tokens": 25000.0},
+                        "gemini-4-helium": {"raw_tokens": 50000, "effective_tokens": 25000.0},
                         "claude-opus-5-5": {"raw_tokens": 10000, "effective_tokens": 7000.0},
                     },
                     "per_task": {
