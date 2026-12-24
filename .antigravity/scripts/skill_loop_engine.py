@@ -2343,11 +2343,33 @@ def run_controlled_benchmark() -> dict[str, Any]:
     return _assemble_benchmark_report(train_res, domain_res, neg_res, traj_res, safety_res)
 
 
-def _emit_cli_output(payload: dict[str, Any], as_json: bool) -> None:
-    if as_json:
-        print(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False))
-    else:
-        print(_canonical_json(payload))
+def _load_toon_dumps_smart() -> Callable[..., str] | None:
+    """Load dumps_smart from sibling toon_codec.py if available."""
+    sibling = Path(__file__).resolve().parent / "toon_codec.py"
+    try:
+        spec = importlib.util.spec_from_file_location("_toon_codec_cli", sibling) if sibling.is_file() else None
+        if spec is not None and spec.loader is not None:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return getattr(mod, "dumps_smart", None)
+    except Exception:
+        return None
+    return None
+
+
+def _render_cli_output(payload: dict[str, Any], fmt: str) -> str:
+    """Render CLI payload as JSON (default) or compact TOON via toon_codec.dumps_smart."""
+    if fmt == "toon":
+        dumps_smart = _load_toon_dumps_smart()
+        if dumps_smart is not None:
+            return dumps_smart(payload, name="result", min_rows=1)
+        return _canonical_json(payload)
+    return json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False)
+
+
+def _emit_cli_output(payload: dict[str, Any], as_json: bool, fmt: str = "json") -> None:
+    eff_fmt = "json" if as_json else fmt
+    print(_render_cli_output(payload, eff_fmt))
 
 
 def _build_cli_parser() -> argparse.ArgumentParser:
@@ -2364,29 +2386,30 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--snapshot-id", default="")
     parser.add_argument("--benchmark", action="store_true")
     parser.add_argument("--output", default="")
+    parser.add_argument("--format", choices=["json", "toon"], default="json")
     parser.add_argument("--json", action="store_true")
     return parser
 
 
 def _dispatch_cli(args: argparse.Namespace) -> int | None:
     if args.audit_brain:
-        _emit_cli_output(audit_brain_transcripts(args.brain_dir, skills_dir=args.skills_dir or None), args.json)
+        _emit_cli_output(audit_brain_transcripts(args.brain_dir, skills_dir=args.skills_dir or None), args.json, args.format)
         return 0
     if args.status:
-        _emit_cli_output(get_loop_status(args.state_dir), args.json)
+        _emit_cli_output(get_loop_status(args.state_dir), args.json, args.format)
         return 0
     if args.run_cycle:
-        _emit_cli_output(run_loop_cycle(args.transcript, state_dir=args.state_dir), args.json)
+        _emit_cli_output(run_loop_cycle(args.transcript, state_dir=args.state_dir), args.json, args.format)
         return 0
     if args.rollback:
         res = rollback_skill_snapshot(args.skill_id, state_dir=args.state_dir, snapshot_id=args.snapshot_id or None)
-        _emit_cli_output(res, args.json)
+        _emit_cli_output(res, args.json, args.format)
         return 0 if res.get("rolled_back") else 1
     if args.benchmark:
         report = run_controlled_benchmark()
         if args.output:
             _atomic_write_json(Path(args.output), report)
-        _emit_cli_output(report, args.json)
+        _emit_cli_output(report, args.json, args.format)
         return 0
     return None
 

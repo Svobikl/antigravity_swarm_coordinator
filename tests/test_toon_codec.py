@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TOON_SCRIPT = REPO_ROOT / ".antigravity" / "scripts" / "toon_codec.py"
 MIRROR_TOON_SCRIPT = REPO_ROOT / "core_framework" / "scripts" / "toon_codec.py"
+TE_SCRIPT = REPO_ROOT / ".antigravity" / "scripts" / "token_economizer.py"
+CORE_TE_SCRIPT = REPO_ROOT / "core_framework" / "scripts" / "token_economizer.py"
+SLE_SCRIPT = REPO_ROOT / ".antigravity" / "scripts" / "skill_loop_engine.py"
+CORE_SLE_SCRIPT = REPO_ROOT / "core_framework" / "scripts" / "skill_loop_engine.py"
 
 
 def _load_toon():
@@ -413,12 +418,109 @@ class TestToonCodec(unittest.TestCase):
         self.assertEqual(list(decoded_obj.keys()), list(obj_payload.keys()))
 
     def test_mirror_script_parity(self):
-        self.assertTrue(TOON_SCRIPT.exists())
-        self.assertTrue(MIRROR_TOON_SCRIPT.exists())
-        self.assertEqual(
-            TOON_SCRIPT.read_bytes().replace(b"\r\n", b"\n"),
-            MIRROR_TOON_SCRIPT.read_bytes().replace(b"\r\n", b"\n"),
-        )
+        for ag_path, core_path in (
+            (TOON_SCRIPT, MIRROR_TOON_SCRIPT),
+            (TE_SCRIPT, CORE_TE_SCRIPT),
+            (SLE_SCRIPT, CORE_SLE_SCRIPT),
+        ):
+            self.assertTrue(ag_path.exists(), f"Missing {ag_path}")
+            self.assertTrue(core_path.exists(), f"Missing {core_path}")
+            ag_bytes = ag_path.read_bytes()
+            core_bytes = core_path.read_bytes()
+            self.assertNotIn(b"\r\n", ag_bytes, f"CRLF found in {ag_path}")
+            self.assertNotIn(b"\r\n", core_bytes, f"CRLF found in {core_path}")
+            self.assertEqual(ag_bytes, core_bytes, f"Mirror drift: {ag_path} vs {core_path}")
+
+    def test_token_economizer_format_toon_and_json_compat(self):
+        tc = _load_toon()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            fake_home = tmp_dir / "home"
+            fake_home.mkdir()
+            repo_dir = tmp_dir / "repo"
+            repo_dir.mkdir()
+            tx_path = tmp_dir / "transcript.jsonl"
+            rows = [
+                {"step_index": 0, "type": "USER_INPUT", "created_at": "2026-12-24T10:00:00Z", "content": "Run QA"},
+                {"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-24T10:00:01Z", "model": "gemini-4-carbon-high", "input_tokens": 1200, "cache_read_tokens": 8000, "output_tokens": 180},
+                {"step_index": 2, "type": "PLANNER_RESPONSE", "created_at": "2026-12-24T10:00:02Z", "model": "gemini-4-neon-high", "input_tokens": 900, "cache_read_tokens": 6000, "output_tokens": 140},
+                {"step_index": 3, "type": "PLANNER_RESPONSE", "created_at": "2026-12-24T10:00:03Z", "model": "gemini-4-helium", "input_tokens": 700, "cache_read_tokens": 4000, "output_tokens": 110},
+                {"step_index": 4, "type": "PLANNER_RESPONSE", "created_at": "2026-12-24T10:00:04Z", "model": "claude-opus-5.5", "input_tokens": 500, "cache_read_tokens": 2000, "output_tokens": 90},
+            ]
+            tx_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+            env = {**os.environ, "HOME": str(fake_home), "USERPROFILE": str(fake_home)}
+            env.pop("ASW_TOKEN_ECONOMIZER_ENABLED", None)
+            base_cmd = [
+                sys.executable,
+                str(TE_SCRIPT),
+                "--model-usage-report",
+                "--scope",
+                "both",
+                "--repo",
+                str(repo_dir),
+                "--transcript",
+                str(tx_path),
+            ]
+
+            p_default = subprocess.run(base_cmd, capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
+            p_json_flag = subprocess.run([*base_cmd, "--json"], capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
+            p_fmt_json = subprocess.run([*base_cmd, "--format", "json"], capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
+            p_fmt_toon = subprocess.run([*base_cmd, "--format", "toon"], capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
+            p_override = subprocess.run([*base_cmd, "--format", "toon", "--json"], capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
+
+            for proc in (p_default, p_json_flag, p_fmt_json, p_fmt_toon, p_override):
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
+            default_data = json.loads(p_default.stdout)
+            json_flag_data = json.loads(p_json_flag.stdout)
+            fmt_json_data = json.loads(p_fmt_json.stdout)
+            override_data = json.loads(p_override.stdout)
+            self.assertEqual(len(default_data["models"]), 4)
+            self.assertEqual(default_data, json_flag_data)
+            self.assertEqual(default_data, fmt_json_data)
+            self.assertEqual(default_data, override_data)
+
+            toon_out = p_fmt_toon.stdout.strip()
+            json_out = p_fmt_json.stdout.strip()
+            self.assertTrue(toon_out.startswith("# TOON-OBJECT\n"), f"Expected TOON-OBJECT, got: {toon_out[:120]!r}")
+            self.assertIn('@table "models"[4]{', toon_out)
+            self.assertEqual(tc.decode_toon(toon_out), fmt_json_data)
+            self.assertLess(len(toon_out), len(json_out))
+            self.assertLess(tc.estimate_tokens(toon_out), tc.estimate_tokens(json_out))
+
+    def test_skill_loop_engine_format_toon_and_json_compat(self):
+        tc = _load_toon()
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "skill_state"
+
+            for args, expected_key in (
+                (["--status", "--state-dir", str(state_dir)], "meta_skills"),
+                (["--benchmark"], "benchmark"),
+            ):
+                base_cmd = [sys.executable, str(SLE_SCRIPT), *args]
+                p_json_flag = subprocess.run([*base_cmd, "--json"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+                p_fmt_json = subprocess.run([*base_cmd, "--format", "json"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+                p_fmt_toon = subprocess.run([*base_cmd, "--format", "toon"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+                p_override = subprocess.run([*base_cmd, "--format", "toon", "--json"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+
+                for proc in (p_json_flag, p_fmt_json, p_fmt_toon, p_override):
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+
+                json_flag_data = json.loads(p_json_flag.stdout)
+                fmt_json_data = json.loads(p_fmt_json.stdout)
+                override_data = json.loads(p_override.stdout)
+                self.assertIn(expected_key, fmt_json_data)
+                self.assertEqual(json_flag_data, fmt_json_data)
+                self.assertEqual(override_data, fmt_json_data)
+
+                toon_out = p_fmt_toon.stdout.strip()
+                json_out = p_fmt_json.stdout.strip()
+                decoded_toon = tc.decode_toon(toon_out) if toon_out.startswith("# TOON-OBJECT\n") else json.loads(toon_out)
+                self.assertEqual(decoded_toon, fmt_json_data)
+                self.assertEqual(toon_out, tc.dumps_smart(decoded_toon, name="result", min_rows=1))
+                self.assertLess(len(toon_out), len(json_out))
+                self.assertLess(tc.estimate_tokens(toon_out), tc.estimate_tokens(json_out))
 
 
 if __name__ == "__main__":

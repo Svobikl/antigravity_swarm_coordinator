@@ -15,11 +15,13 @@ import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -34,6 +36,10 @@ DEFAULT_DECISION_CONFIG: dict[str, object] = {
     "preferred_checkpoint": "multilingual",
     "compact_question_schema": True,
     "use_local_snapshot_fastload": True,
+    "use_daemon": True,
+    "auto_start_daemon": True,
+    "server_url": "http://127.0.0.1:8766",
+    "daemon_timeout_sec": 1.8,
     "adaptive_effort_enabled": True,
     "local_helium_auto": True,
     "local_llm_urls": [],
@@ -1964,6 +1970,73 @@ def _apply_skill_loop_priors(
     return adjusted
 
 
+_LAYA_DAEMON_SERVICE_ID = "antigravity-laya-daemon"
+
+
+def _import_laya_daemon():
+    try:
+        import laya_daemon
+        return laya_daemon
+    except ImportError:
+        sibling = Path(__file__).resolve().parent / "laya_daemon.py"
+        if not sibling.is_file():
+            return None
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("laya_daemon", str(sibling))
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["laya_daemon"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+
+def _is_loopback_port_listening(server_url: str, timeout: float = 0.025) -> bool:
+    """Fast loopback TCP check to avoid 1.8s Windows SYN-retry stalls on closed ports."""
+    if getattr(urllib.request.urlopen, "__module__", "") != "urllib.request":
+        return True
+    parsed = urllib.parse.urlsplit(server_url)
+    host = (parsed.hostname or "").strip().lower()
+    if host not in ("127.0.0.1", "localhost"):
+        return True
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _probe_laya_daemon_health(server_url: str, timeout: float = 0.15) -> dict[str, object] | None:
+    """Verify endpoint returns 200 OK with exact Laya daemon service identity."""
+    if not _is_loopback_port_listening(server_url):
+        return None
+    req = urllib.request.Request(f"{server_url.rstrip('/')}/health", method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if int(getattr(resp, "status", 0)) != 200:
+                return None
+            parsed = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(parsed, dict) or parsed.get("service") != _LAYA_DAEMON_SERVICE_ID:
+        return None
+    return parsed
+
+
+def _extract_laya_skill_noul(answers: object, q_key: str) -> float | None:
+    if not isinstance(answers, dict):
+        return None
+    entry = answers.get(q_key)
+    if not isinstance(entry, dict) or "noul" not in entry:
+        return None
+    try:
+        val = float(entry["noul"])
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, min(1.0, val)) if math.isfinite(val) else None
+
+
 class DecisionRouter:
     """System 1 decision router evaluating developer prompts, diffs, and findings."""
 
@@ -1980,10 +2053,11 @@ class DecisionRouter:
             or os.environ.get("LAYA_SERVER_URL")
             or self.config.get("use_daemon", False)
         )
+        self._auto_start_daemon = bool(self.config.get("auto_start_daemon", True))
         self.server_url = (
             server_url
             or os.environ.get("LAYA_SERVER_URL")
-            or str(self.config.get("server_url") or "http://127.0.0.1:8765")
+            or str(self.config.get("server_url") or "http://127.0.0.1:8766")
         )
         if enable_inproc is None:
             self.enable_inproc = os.environ.get("LAYA_ENABLE_INPROC", "0").lower() in ("1", "true")
@@ -2049,6 +2123,52 @@ class DecisionRouter:
         except Exception:
             self._laya_router = None
 
+    def ensure_laya_daemon_started(
+        self,
+        *,
+        allow_in_pytest: bool = False,
+        state_file: Path | None = None,
+        spawner: object = None,
+    ) -> dict[str, object]:
+        """Lazily spawn detached local Laya daemon when enabled, configured, and unlocked."""
+        if not self.enabled or not self._daemon_configured or not self._auto_start_daemon:
+            return {
+                "started": False,
+                "ready": False,
+                "reachable": False,
+                "reason": "autostart_disabled_config",
+                "pid": None,
+                "server_url": self.server_url,
+            }
+        ld = _import_laya_daemon()
+        if ld is None or not hasattr(ld, "ensure_daemon_running"):
+            return {
+                "started": False,
+                "ready": False,
+                "reachable": False,
+                "reason": "laya_daemon_module_unavailable",
+                "pid": None,
+                "server_url": self.server_url,
+            }
+        return ld.ensure_daemon_running(
+            self.server_url,
+            state_file=state_file,
+            allow_in_pytest=allow_in_pytest,
+            spawner=spawner,
+            auto_start_enabled=self._auto_start_daemon,
+        )
+
+    def _maybe_autostart_daemon(self) -> None:
+        if self._daemon_configured and self._auto_start_daemon:
+            self.ensure_laya_daemon_started()
+
+    def _is_laya_daemon_ready(self) -> bool:
+        if not self.enabled or not self._daemon_configured:
+            return False
+        timeout = min(0.25, float(self.config.get("daemon_timeout_sec", 0.65)))
+        health = _probe_laya_daemon_health(self.server_url, timeout=timeout)
+        return bool(health is not None and health.get("ready", True))
+
     def preflight(self) -> dict[str, object]:
         """Check availability of GPU device, Laya SDK, and local Laya HTTP daemon."""
         if not self.enabled:
@@ -2062,21 +2182,16 @@ class DecisionRouter:
             }
         sdk_installed = False
         try:
-            import laya  # noqa: F401
+            import laya
 
             sdk_installed = True
         except ImportError:
             sdk_installed = False
 
-        server_reachable = False
-        try:
-            timeout = float(self.config.get("daemon_timeout_sec", 0.65))
-            req = urllib.request.Request(f"{self.server_url.rstrip('/')}/health", method="GET")
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                if resp.status == 200:
-                    server_reachable = True
-        except Exception:
-            server_reachable = False
+        self._maybe_autostart_daemon()
+        timeout = min(0.35, float(self.config.get("daemon_timeout_sec", 0.65)))
+        health = _probe_laya_daemon_health(self.server_url, timeout=timeout)
+        server_reachable = bool(health is not None and health.get("ready", True))
 
         if server_reachable:
             backend = "laya_daemon"
@@ -2090,6 +2205,7 @@ class DecisionRouter:
             "laya_sdk_installed": sdk_installed,
             "laya_server_reachable": server_reachable,
             "active_backend": backend,
+            "daemon_health": health,
             "helium_backend": self.resolve_helium_backend(),
         }
 
@@ -2231,6 +2347,8 @@ class DecisionRouter:
                 "helium_backend": self.resolve_helium_backend(),
                 "device_info": self.device_info,
             }
+
+        self._maybe_autostart_daemon()
 
         if not prompt or not isinstance(prompt, str) or not prompt.strip():
             return self._build_decision(
@@ -2652,6 +2770,26 @@ class DecisionRouter:
             },
         }
 
+    def _post_laya_predict(self, payload_obj: dict[str, object]) -> dict[str, object] | None:
+        if not self._daemon_configured or not _is_loopback_port_listening(self.server_url):
+            return None
+        try:
+            timeout = float(self.config.get("daemon_timeout_sec", 0.65))
+            payload = json.dumps(payload_obj).encode("utf-8")
+            req = urllib.request.Request(
+                f"{self.server_url.rstrip('/')}/predict",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if int(getattr(resp, "status", 0)) != 200:
+                    return None
+                parsed = json.loads(resp.read().decode("utf-8"))
+                return parsed if isinstance(parsed, dict) else None
+        except Exception:
+            return None
+
     def _enrich_with_laya(self, prompt: str, base_decision: dict[str, object]) -> dict[str, object]:
         """Enrich or score via live Laya daemon or in-proc Laya Router when active."""
         raw: dict[str, object] | None = None
@@ -2666,24 +2804,11 @@ class DecisionRouter:
                     backend_name = "laya_inproc"
             except Exception:
                 raw = None
-        elif self._daemon_configured:
-            try:
-                timeout = float(self.config.get("daemon_timeout_sec", 0.65))
-                payload = json.dumps({"text": prompt, "state": prompt, "questions": schema}).encode("utf-8")
-                req = urllib.request.Request(
-                    f"{self.server_url.rstrip('/')}/predict",
-                    data=payload,
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    if resp.status == 200:
-                        parsed = json.loads(resp.read().decode("utf-8"))
-                        if isinstance(parsed, dict):
-                            raw = parsed
-                            backend_name = "laya_daemon"
-            except Exception:
-                raw = None
+        else:
+            parsed = self._post_laya_predict({"text": prompt, "state": prompt, "questions": schema})
+            if parsed is not None:
+                raw = parsed
+                backend_name = "laya_daemon"
 
         if not raw:
             return base_decision
@@ -2772,6 +2897,68 @@ class DecisionRouter:
             pass
         return base_decision
 
+    def _query_laya_skill_noul(
+        self, prompt: str, questions: dict[str, dict[str, object]]
+    ) -> dict[str, object] | None:
+        if self._laya_router is not None:
+            try:
+                raw = self._laya_router.predict(prompt, questions)
+                return raw.get("answers") if isinstance(raw, dict) and isinstance(raw.get("answers"), dict) else None
+            except Exception:
+                return None
+        if not self._is_laya_daemon_ready():
+            return None
+        try:
+            timeout = float(self.config.get("daemon_timeout_sec", 0.65))
+            payload = json.dumps({"text": prompt, "state": prompt, "questions": questions}).encode("utf-8")
+            req = urllib.request.Request(
+                f"{self.server_url.rstrip('/')}/predict",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if int(getattr(resp, "status", 0)) != 200:
+                    return None
+                raw = json.loads(resp.read().decode("utf-8"))
+                return raw.get("answers") if isinstance(raw, dict) and isinstance(raw.get("answers"), dict) else None
+        except Exception:
+            return None
+
+    def _rerank_skills_with_laya(
+        self,
+        prompt: str,
+        scored: list[tuple[str, float]],
+        strong_matched: set[str],
+    ) -> list[tuple[str, float]]:
+        if not scored or (self._laya_router is None and not self._daemon_configured):
+            return scored
+        top_candidates = sorted(scored, key=lambda x: x[1], reverse=True)[:8]
+        key_by_skill: dict[str, str] = {}
+        questions: dict[str, dict[str, object]] = {}
+        for skill_name, _ in top_candidates:
+            q_key = f"skill_{skill_name.replace('-', '_')}"
+            key_by_skill[skill_name] = q_key
+            kws = ", ".join(CORE_SKILL_CATALOG_KEYWORDS.get(skill_name, [])[:5])
+            questions[q_key] = {
+                "type": "noul",
+                "instructions": f"Relevant to {skill_name} ({kws})?",
+            }
+        answers = self._query_laya_skill_noul(prompt, questions)
+        if not answers:
+            return scored
+        reranked: list[tuple[str, float]] = []
+        for skill_name, base_score in scored:
+            q_key = key_by_skill.get(skill_name)
+            noul = _extract_laya_skill_noul(answers, q_key) if q_key else None
+            if noul is None:
+                reranked.append((skill_name, float(base_score)))
+            elif noul < 0.25 and skill_name not in strong_matched:
+                continue
+            else:
+                reranked.append((skill_name, float(base_score) + (noul - 0.35) * 1.5))
+        return reranked
+
     def select_skills(
         self, prompt: str, max_skills: int = 8, *, repo_path: Path | str | None = None
     ) -> list[str]:
@@ -2784,6 +2971,7 @@ class DecisionRouter:
 
         lower = _strip_quoted_spans(prompt).lower()
         scored: list[tuple[str, float]] = []
+        strong_matched: set[str] = set()
 
         for skill_name, keywords in CORE_SKILL_CATALOG_KEYWORDS.items():
             matched = [kw for kw in keywords if _matches_term(kw, lower)]
@@ -2812,11 +3000,13 @@ class DecisionRouter:
                         continue
                 else:
                     # Strong domain anchors earn an extra disambiguation weight above generic hits
+                    strong_matched.add(skill_name)
                     score += sum(1 for kw in matched if kw in strong_anchors)
 
             scored.append((skill_name, float(score)))
 
         ranked = _apply_skill_loop_priors(scored, repo_path=repo_path)
+        ranked = self._rerank_skills_with_laya(prompt, ranked, strong_matched)
         ranked.sort(key=lambda x: x[1], reverse=True)
         selected = [s[0] for s in ranked[:max_skills]]
 
@@ -2960,7 +3150,7 @@ class DecisionRouter:
                         return "laya_inproc", float(ans["noul"])
             except Exception:
                 pass
-        if self._daemon_configured:
+        if self._daemon_configured and _is_loopback_port_listening(self.server_url):
             try:
                 timeout = float(self.config.get("daemon_timeout_sec", 0.65))
                 payload = json.dumps({"text": digest, "questions": schema}).encode("utf-8")

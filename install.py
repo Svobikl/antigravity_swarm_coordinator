@@ -153,11 +153,29 @@ def ensure_rtk_installed(
             pass
         return None
 
+    def _init_rtk_global_hook(bin_path: Path) -> bool:
+        if not attempt_install or os.environ.get("PYTEST_CURRENT_TEST"):
+            return False
+        hook_env = dict(os.environ)
+        hook_env["HOME"] = str(active_home)
+        hook_env["USERPROFILE"] = str(active_home)
+        try:
+            res = subprocess.run(
+                [str(bin_path), "init", "-g", "--auto-patch"],
+                capture_output=True,
+                text=True,
+                env=hook_env,
+                timeout=10,
+            )
+            return res.returncode == 0
+        except Exception:
+            return False
+
     # Check candidates
     for cand in candidate_paths:
         v = _verify_bin(cand)
         if v:
-            return {"installed": True, "version": v, "path": str(cand)}
+            return {"installed": True, "version": v, "path": str(cand), "hook_initialized": _init_rtk_global_hook(cand)}
 
     # If missing and attempt_install=True, try platform package manager (plus Darwin tarball fallback)
     if attempt_install:
@@ -181,21 +199,21 @@ def ensure_rtk_installed(
         if which_path:
             v = _verify_bin(Path(which_path))
             if v:
-                return {"installed": True, "version": v, "path": str(which_path)}
+                return {"installed": True, "version": v, "path": str(which_path), "hook_initialized": _init_rtk_global_hook(Path(which_path))}
 
         for cand in candidate_paths:
             v = _verify_bin(cand)
             if v:
-                return {"installed": True, "version": v, "path": str(cand)}
+                return {"installed": True, "version": v, "path": str(cand), "hook_initialized": _init_rtk_global_hook(cand)}
 
         if platform.system() == "Darwin":
             tar_bin = _download_rtk_macos_tarball(active_home)
             if tar_bin is not None:
                 v = _verify_bin(tar_bin)
                 if v:
-                    return {"installed": True, "version": v, "path": str(tar_bin)}
+                    return {"installed": True, "version": v, "path": str(tar_bin), "hook_initialized": _init_rtk_global_hook(tar_bin)}
 
-    return {"installed": False, "version": None, "path": None}
+    return {"installed": False, "version": None, "path": None, "hook_initialized": False}
 
 
 def _seed_chub_config(active_home: Path) -> bool:
@@ -1143,7 +1161,9 @@ def _install_global_runtime_scripts(repo_root: Path, gemini_dir: Path) -> dict[s
     scripts_dir = gemini_dir / "scripts"
     script_specs = (
         ("decision_router_installed", "decision_router.py"),
+        ("laya_daemon_installed", "laya_daemon.py"),
         ("token_economizer_installed", "token_economizer.py"),
+        ("toon_codec_installed", "toon_codec.py"),
         ("omniroute_guard_installed", "omniroute_guard.py"),
         ("local_helium_runner_installed", "local_helium_runner.py"),
         ("skill_loop_engine_installed", "skill_loop_engine.py"),
@@ -1158,6 +1178,37 @@ def _install_global_runtime_scripts(repo_root: Path, gemini_dir: Path) -> dict[s
         except OSError:
             pass
     return results
+
+
+def _ensure_laya_daemon_after_install(
+    daemon_script: Path,
+    server_url: str,
+    *,
+    laya_installed: bool,
+    daemon_installed: bool,
+    disable_decision_model: bool,
+    home_dir: Path,
+) -> bool:
+    """Trigger detached Laya daemon startup (GPU-first with CPU fallback) after install."""
+    if not (laya_installed and daemon_installed) or disable_decision_model:
+        return False
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    if os.environ.get("ASW_LAYA_AUTOSTART", "1").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    if home_dir.resolve() != Path.home().resolve() or not daemon_script.is_file():
+        return False
+    server_url = str(server_url or "http://127.0.0.1:8766").strip() or "http://127.0.0.1:8766"
+    try:
+        res = subprocess.run(
+            [sys.executable, str(daemon_script), "--ensure-running", "--server-url", server_url],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
 
 
 def run_install(
@@ -1200,6 +1251,7 @@ def run_install(
         "obsidian_app_installed": False,
         "rtk_installed": False,
         "rtk_version": None,
+        "rtk_hook_initialized": False,
         "rtk_skill_mandatory": True,
         "chub_installed": False,
         "chub_version": None,
@@ -1213,6 +1265,7 @@ def run_install(
         "ast_metrics_version": None,
         "ast_metrics_sha256_verified": False,
         "decision_router_installed": False,
+        "laya_daemon_installed": False,
         "decision_router_device": None,
         "decision_model_enabled": not disable_decision_model,
         "token_economizer_installed": False,
@@ -1398,6 +1451,7 @@ def run_install(
         rtk_status = ensure_rtk_installed(home_dir=home_dir, attempt_install=True)
         summary["rtk_installed"] = bool(rtk_status.get("installed"))
         summary["rtk_version"] = rtk_status.get("version")
+        summary["rtk_hook_initialized"] = bool(rtk_status.get("hook_initialized"))
 
     # Always provision RTK rules in ~/.agents/rules and target_repo/.agents/rules
     rtk_rules_src = repo_root / "core_framework" / "rules" / "antigravity-rtk-rules.md"
@@ -1488,6 +1542,10 @@ def run_install(
         "preferred_checkpoint": "multilingual",
         "compact_question_schema": True,
         "use_local_snapshot_fastload": True,
+        "use_daemon": True,
+        "auto_start_daemon": True,
+        "server_url": "http://127.0.0.1:8766",
+        "daemon_timeout_sec": 1.8,
         "local_helium_auto": True,
         "local_llm_urls": [],
     }
@@ -1535,6 +1593,14 @@ def run_install(
         summary["decision_router_device"] = "cpu"
 
     summary["laya_sdk_installed"] = bool(laya_status.get("installed"))
+    _ensure_laya_daemon_after_install(
+        gemini_dir / "scripts" / "laya_daemon.py",
+        str(base_decision_cfg.get("server_url", "http://127.0.0.1:8766")),
+        laya_installed=bool(summary["laya_sdk_installed"]),
+        daemon_installed=bool(summary.get("laya_daemon_installed")),
+        disable_decision_model=disable_decision_model,
+        home_dir=home_dir,
+    )
 
     return summary
 

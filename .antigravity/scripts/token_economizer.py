@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -3710,6 +3711,30 @@ def _dispatch_cli_action(args: argparse.Namespace, repo: Path) -> dict[str, Any]
     return status(repo=repo, state_root=args.state_root)
 
 
+def _load_toon_dumps_smart() -> Callable[..., str] | None:
+    """Load dumps_smart from sibling toon_codec.py if available."""
+    sibling = Path(__file__).resolve().parent / "toon_codec.py"
+    try:
+        spec = importlib.util.spec_from_file_location("_toon_codec_cli", sibling) if sibling.is_file() else None
+        if spec is not None and spec.loader is not None:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return getattr(mod, "dumps_smart", None)
+    except Exception:
+        return None
+    return None
+
+
+def _render_cli_output(result: dict[str, Any], fmt: str) -> str:
+    """Render CLI payload as pretty JSON (default) or compact TOON via toon_codec.dumps_smart."""
+    if fmt == "toon":
+        dumps_smart = _load_toon_dumps_smart()
+        if dumps_smart is not None:
+            return dumps_smart(result, name="result", min_rows=1)
+        return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(result, indent=2, ensure_ascii=False)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Antigravity TokenEconomizer Engine (Zero-API Overhead)")
     parser.add_argument("--status", action="store_true", help="Show TokenEconomizer state and status")
@@ -3732,14 +3757,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state-root", type=str, default=None, help="Override state root directory")
     parser.add_argument("--output", type=str, default=None, help="Optional JSON output file path")
     parser.add_argument("--model", type=str, default="gemini-4-carbon", help="Model weights key for effective_tokens")
-    parser.add_argument("--json", action="store_true", help="Emit JSON output")
+    parser.add_argument("--format", choices=["json", "toon"], default="json", help="Output format (json or compact toon)")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output (overrides --format)")
     args = parser.parse_args(argv)
 
     repo = Path(args.repo).resolve() if args.repo else Path.cwd().resolve()
+    output_fmt = "json" if args.json else args.format
 
     if not is_enabled(repo):
         out = _disabled_copy()
-        print(json.dumps(out, indent=2))
+        print(_render_cli_output(out, output_fmt))
         return 0
 
     result = _dispatch_cli_action(args, repo)
@@ -3749,7 +3776,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.output and not args.benchmark:
         write_json_atomic(args.output, result)
 
-    print(json.dumps(result, indent=2, ensure_ascii=False))
+    print(_render_cli_output(result, output_fmt))
     return 0
 
 

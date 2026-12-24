@@ -22,3 +22,4 @@ ehthumbs.db
 .asw/
 *.log
 .antigravity/token_economizer_state/
+.antigravity/skill_loop_state/

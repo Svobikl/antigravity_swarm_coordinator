@@ -18,7 +18,10 @@ import decision_router
 
 class TestDecisionRouter(unittest.TestCase):
     def setUp(self):
-        self.router = decision_router.DecisionRouter()
+        cfg = decision_router.load_decision_config()
+        cfg["use_daemon"] = False
+        cfg["auto_start_daemon"] = False
+        self.router = decision_router.DecisionRouter(config=cfg)
 
     # --- M6: VRAM-Aware GPU vs CPU Hardware Selection ---
     def test_m6_select_optimal_device_gtx1060_and_rtx4090(self):
