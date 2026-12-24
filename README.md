@@ -2,7 +2,7 @@
 
 Complete backup, distribution, and cross-platform setup package (**Apple macOS**, **Windows**, and **Linux**) for the default **Swarm Coordinator**, **Google Research `Harness²` recursive adaptation engine**, **Quad-Model Cross-Family Governance Framework** (`Gemini 4 Carbon High` + `Claude Opus 5.5` + `Gemini 4 Neon High` + `Gemini 4 Helium High`), and **204 Curated Multi-Domain Golden Catalog Skills** for **Google Antigravity** and **Gemini CLI**.
 
-This repository contains the complete coordinator architecture—100% **path-independent** across users and operating systems—including the global configuration entry point prompt, immutable governance rules (Sections 1–32), the `BMAD-METHOD V7` frozen-contract & 5-lens review gates, the `Harness²` self-improving harness engine, native `Claude Opus 5.5` adversarial plan & diff review gates, validation scripts, **all 204 curated multi-domain skills**, the ASW engine plugin (`antigravity-swarm`), and **341 automated verification tests**.
+This repository contains the complete coordinator architecture—100% **path-independent** across users and operating systems—including the global configuration entry point prompt, immutable governance rules (Sections 1–32), the `BMAD-METHOD V7` frozen-contract & 5-lens review gates, the `Harness²` self-improving harness engine, native `Claude Opus 5.5` adversarial plan & diff review gates, validation scripts, **all 204 curated multi-domain skills**, the ASW engine plugin (`antigravity-swarm`), and **464 automated verification tests**.
 
 ---
 
@@ -199,7 +199,7 @@ In real-world software engineering, ~80% of prompts are lightweight actions (doc
   3. `floor_guard_violation` — any diff-scoped `Floor Guard` lint/type suppression or ratchet regression;
   4. `sting_mutation_score<0.75` — AST mutation kill rate drops below `0.75`;
   5. `reviewer_escalate_to_high` — `asw-reviewer-lite` (`Neon Low`) emits `ESCALATE_TO_HIGH`.
-- **Full Repository Test & Mutation Verification (`341` Tests, `STING >= 0.75`):** Verified by **`341` automated tests across `29` test suites** (`tests/test_adaptive_effort_routing.py`, `tests/test_decision_router.py`, `tests/test_opus_reviewer.py`, `tests/test_ast_metrics_integration.py`, `tests/test_omniroute_integration.py`, `tests/test_local_helium_routing.py`, `tests/test_continual_rsi_sim.py`) with **`1.0000` (`100%`) STING** on adaptive-effort modules and **`0.7500` (`9/12` on `.antigravity` & `core_framework` `sim.py` + `9/12` on changed `.antigravity` `CRSI` modules)**.
+- **Full Repository Test & Mutation Verification (`464` Tests, `STING >= 0.75`):** Verified by **`464` automated tests across `32` test suites** (`tests/test_adaptive_effort_routing.py`, `tests/test_decision_router.py`, `tests/test_opus_reviewer.py`, `tests/test_ast_metrics_integration.py`, `tests/test_omniroute_integration.py`, `tests/test_local_helium_routing.py`, `tests/test_continual_rsi_sim.py`, `tests/test_skill_loop_engineering.py`) with **`1.0000` (`100%`) STING** on adaptive-effort modules and **`0.7500` (`9/12` on `.antigravity` & `core_framework` `sim.py` + `9/12` on changed `.antigravity` `CRSI` modules)**.
 - **Auto-Detected Local LLM Routing for Helium Tier (`local_helium_runner.py`):** At `SessionStart` and `PreInvocation`, `omniroute_guard.py`, `decision_router.py`, and `asw-hook.mjs` probe loopback OpenAI-compatible servers (`http://127.0.0.1:8090/v1`, `11434`, `1234`, `8080`, `8000`, `20128`, plus `ASW_LOCAL_LLM_URLS` DNS-verified targets) with zero-payload `GET /v1/models` and dynamically resolve the active model (`LOCAL_HELIUM_ACTIVE`) without hardcoding model names. Helium-tier tasks run through secret-scrubbed `local_helium_runner.py`, falling back automatically to native `Gemini 4 Helium` (`invoke_subagent(..., Model="flash")`) on `LOCAL_HELIUM_FALLBACK`, `ASW_LOCAL_HELIUM_AUTO=0`, or mid-run `FALLBACK_TO_HELIUM`.
 - **Legacy Full-High Escape Hatch (`/asw-xhigh` / `asw_xhigh`, Skill `#204`):** Invoking `/asw-xhigh`, `/asw_xhigh`, `asw_xhigh`, or `--xhigh` bypasses adaptive downscaling (`adaptive_bypassed = true`) and locks full `C3_FRONTIER` (`xhigh`) across planner, executor, and reviewer; setting `ASW_ADAPTIVE_EFFORT_ENABLED=0` disables adaptive routing globally.
 - **Proactive `<= 3.0%` Critical Quota Minimum Guard (`omniroute` + Statusline/Hook Bridge):** `asw-statusline.mjs` writes an atomic, secret-redacted quota snapshot (`~/.gemini/.asw-quota-snapshot.json`) and `asw-hook.mjs` + `omniroute_guard.py` check `remaining_pct <= 3.0%` on **every `PreInvocation` (`invocationNum >= 1`)** *before* Antigravity hits a `0%` (`429 RESOURCE_EXHAUSTED`) turn freeze—prompting the user in **clean English by default** (`"Your quota has reached a critical minimum..."`) or automatically adapting to the user's task language to choose between auto-discovered local LLMs (`Ollama`, `LM Studio`, `llama.cpp`, `vLLM`), a custom local/LAN URL, consented `OmniRoute` (`127.0.0.1:20128/v1`) free models, or saving a zero-external-token checkpoint (`auto_switched = False`).
@@ -435,6 +435,32 @@ python3 .antigravity/scripts/run_harness_adapt.py --benchmark-crsi \
   --output docs/crsi-sim-benchmark.json
 ```
 
+### 🔄 4-Loop Closed-Loop Skill & Decision Engineering Engine (`skill_loop_engine.py`)
+
+Composes atop `decision_router.py`, `token_economizer.py::fold_transcript`, and `install.py` to eliminate static skill header waste, false-positive routing, and repeated verification bounces with **`0` routine LLM calls (`opt_tokens = 0.0`)**:
+
+- **Loop A (`GuardedDecisionGraph`):** Content-addressed (`SHA-256`) deterministic decision nodes (`pre_review_gate`, `selective_skill_retrieve`) that short-circuit in `0` LLM calls when guards hold and return `RETURN_TO_REASONING_MODEL` on drift, ambiguity, missing permissions, or safety bypass flags.
+- **Loop B (`collect_post_run_telemetry`):** Zero-LLM JSONL telemetry extraction inside `token_economizer.py::fold_transcript`, tracking `loaded`/`used`/`ignored` skills, `Branch2Skill` retry-repair pairs, secret/injection scrubbing, and a `<= 500`-token triggered reflection gate.
+- **Loop C (`SkillEvolutionStore`):** Sidecar versioned skill registry (`.antigravity/skill_loop_state/skill_registry.json`) with 15 schema fields, 10 canonical root-cause classes, 9 atomic snapshot-backed operations (`CREATE..ROLLBACK`), Jaccard dedup, `PROTECTED_CORE_FILES` lock, hash-chained audit log, and automatic regression rollback.
+- **Loop D (`MetaSkillRegistry` & `GEPA`):** 9 versioned meta-skills evaluated every `25` runs after a `5`-run observation window, `NetSavings`/`ExpectedROI` economics, `< 5%` rolling overhead cap, and 8-objective `GEPA` anti-cheat Pareto selection (`<= 1` low-risk auto-promotion/cycle; high-risk staged).
+
+| Controlled Matched-Budget Metric (`docs/loop-skill-benchmark.json`) | Before (Baseline) | After (4-Loop Engine) | Verified Delta (`routine_llm_calls = 0`, `opt_tokens = 0.0`) |
+| :--- | ---: | ---: | :--- |
+| **Mean `effective_tokens` / Run** (`8` training traces) | `13,631.0` | **`4,738.5`** | **`-65.24%`** (`Loop A` + selective header + repair avoidance) |
+| **Skill Header Overhead / Run** (`204` real `SKILL.md` vs. `<= 8` routed) | `6,616` | **`64`** | **`-99.03%`** (real `SKILL.md` YAML frontmatter headers on disk) |
+| **Negative Non-Trigger False-Positive Rate** (`6` tasks) | `50.00%` (`3/6`) | **`0.00%` (`0/6`)** | **`-50.00 pp`** (**`100.00%`** pass rate via `SKILL_NEGATIVE_EXAMPLES`) |
+| **Held-Out Domain Accuracy** (`8` domain tasks) | `100.00%` | **`100.00%`** | **`0.00 pp`** regression (`100%` retention under `<= 8` cap) |
+| **Loop A Content-Addressed Cache Hit Rate** (`16` gate calls) | `0.00%` (`0/16`) | **`93.75%` (`15/16`)** | **`+93.75 pp`** deterministic `SHA-256` reuse (`0` LLM calls) |
+| **30-Run Trajectory & Safety** (`meta_checkpoint_run = 25`) | `—` | **`9` meta-skills, `2.08%` OH** | **`0.125` `NetSavings`**, `1` low-risk auto / `1` high-risk staged, `GEPA` cheat blocked & auto-rollback verified |
+
+```bash
+python3 .antigravity/scripts/skill_loop_engine.py --audit-brain --brain-dir <dir> --json
+python3 .antigravity/scripts/skill_loop_engine.py --status --json
+python3 .antigravity/scripts/skill_loop_engine.py --run-cycle --transcript <trace.jsonl> --json
+python3 .antigravity/scripts/skill_loop_engine.py --rollback --skill-id <id> --json
+python3 .antigravity/scripts/skill_loop_engine.py --benchmark --output docs/loop-skill-benchmark.json --json
+```
+
 ---
 
 ## ⚡ Execution Modes (Modes 0 to 5)
@@ -556,7 +582,8 @@ antigravity_swarm_coordinator/
 │   ├── token-calculator.html          # Self-contained interactive HTML5 token savings slider calculator
 │   ├── quality-benchmark-report.json  # Redacted live SWE-MiniBench-5 dual-arm evaluation report
 │   ├── adaptive-effort-benchmark.json # Stratified 16-task + 4-trap + SWE-MiniBench-5 adaptive effort report
-│   └── crsi-sim-benchmark.json        # Paired 4-arm Continual RSI & Budgeted TOON-SIM transfer report
+│   ├── crsi-sim-benchmark.json        # Paired 4-arm Continual RSI & Budgeted TOON-SIM transfer report
+│   └── loop-skill-benchmark.json      # Controlled Before-vs-After 4-Loop Skill & Decision Engineering benchmark
 │
 ├── global_entrypoint/
 │   └── GEMINI.md                      # Global instructions deployed to ~/.gemini/GEMINI.md & ~/.agents/AGENTS.md
@@ -595,6 +622,7 @@ antigravity_swarm_coordinator/
 │   │   ├── run_invariant_audit.py     # Invariant preservation auditor
 │   │   ├── run_report_consistency_audit.py # Cross-report contradiction detection runner
 │   │   ├── quality_benchmark.py       # SWE-MiniBench-5 hermetic benchmark, isolation & 4-tier evaluator
+│   │   ├── skill_loop_engine.py       # 4-Loop Closed-Loop Skill & Decision Engineering Engine (Loops A-D)
 │   │   └── migrate_v4_to_v4_1.py      # Migration script from V4 to V4.1
 │   ├── semantic/                      # Python semantic integrity engine (auditor, claims, memory, etc.)
 │   ├── skills/                        # All 204 curated Multi-Domain Golden Catalog skills (9 domains)
@@ -608,7 +636,8 @@ antigravity_swarm_coordinator/
 │       ├── scripts/                   # ESM/Node.js hook, RTK rewriter, LSP, and status scripts
 │       └── skills/                    # ASW utility skills (asw-plan, asw-loop, asw-harness-adapt, ...)
 │
-├── tests/                             # 341 automated verification tests across 29 suites
+├── tests/                             # 464 automated verification tests across 32 suites
+│   ├── test_skill_loop_engineering.py # 4-Loop Skill & Decision Engineering Engine (M1..M8) & benchmark parity
 │   ├── test_continual_rsi_sim.py      # Continual RSI SIMStore, TOON retrieval, RRSI pruner, ACE & CRSI benchmark
 │   ├── test_token_economizer.py       # EnvFacts lifecycle, TurnGuard, EnvelopeTracker & effective_tokens
 │   ├── test_token_economizer_e2e.py   # Hook channel hygiene & 6-session A/B token benchmark

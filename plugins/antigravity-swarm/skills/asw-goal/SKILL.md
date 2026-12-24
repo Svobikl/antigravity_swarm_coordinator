@@ -161,7 +161,7 @@ If the same criterion fails repeatedly:
 
 ## Output
 
-When reporting goal status:
+When reporting final goal completion, run `python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .` and render the Markdown per-model token usage table (`last_task` + `session`) directly in your final response alongside:
 
 ```text
 Goal:

@@ -576,11 +576,13 @@ class TestLocalHeliumRunner(unittest.TestCase):
             mock_http.assert_not_called()
             mock_sock.assert_not_called()
 
+        skip_ledger_env = {**os.environ, "ASW_SKIP_TOKEN_LEDGER": "1"}
         proc_bad = subprocess.run(
             [sys.executable, str(RUNNER_SCRIPT), "--endpoint", "http://8.8.8.8:8090/v1", "--task", "hi", "--json"],
             capture_output=True,
             text=True,
             encoding="utf-8",
+            env=skip_ledger_env,
             check=False,
         )
         self.assertNotEqual(proc_bad.returncode, 0)
@@ -669,12 +671,14 @@ class TestLocalHeliumRunner(unittest.TestCase):
         port = srv.server_address[1]
         th = Thread(target=srv.serve_forever, daemon=True)
         th.start()
+        skip_ledger_env = {**os.environ, "ASW_SKIP_TOKEN_LEDGER": "1"}
         try:
             proc_probe = subprocess.run(
                 [sys.executable, str(RUNNER_SCRIPT), "--probe", "--endpoint", f"http://127.0.0.1:{port}/v1", "--json"],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
+                env=skip_ledger_env,
                 check=True,
             )
             probe_json = json.loads(proc_probe.stdout)
@@ -687,6 +691,7 @@ class TestLocalHeliumRunner(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
+                env=skip_ledger_env,
                 check=True,
             )
             disc_json = json.loads(proc_disc.stdout)
@@ -710,6 +715,7 @@ class TestLocalHeliumRunner(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
+                env=skip_ledger_env,
                 check=True,
             )
             task_json = json.loads(proc_task.stdout)
@@ -742,6 +748,7 @@ class TestLocalHeliumRunner(unittest.TestCase):
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
+                    env=skip_ledger_env,
                     check=True,
                 )
                 file_json = json.loads(proc_file.stdout)
@@ -761,6 +768,7 @@ class TestLocalHeliumRunner(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
+                env=skip_ledger_env,
                 check=True,
             )
             off_json = json.loads(proc_off.stdout)

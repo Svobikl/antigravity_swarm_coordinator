@@ -10,6 +10,7 @@ import { redactSecrets, safeMode } from "./asw-redact.mjs";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const MAX_AUTO_CONTINUES = 3;
 const ACTIVE_PLAN_WINDOW_MS = 6 * 60 * 60 * 1000; // 6 hours
+const TELEMETRY_COMPLETE_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
 const IGNORED_PLAN_NAMES = new Set(["deferred-work.md"]);
 const INACTIVE_PLAN_STATUSES = new Set([
   "done",
@@ -18,6 +19,14 @@ const INACTIVE_PLAN_STATUSES = new Set([
   "archived",
   "cancelled",
   "canceled",
+]);
+const SKIP_COMPLETED_TELEMETRY_STATUSES = new Set([
+  "deferred",
+  "archived",
+  "cancelled",
+  "canceled",
+  "draft",
+  "ready-for-dev",
 ]);
 const TERMINAL_STATE_STATUS_RE = /^(?:orchestration\s+complete|complete(?:d)?|done|cancell?ed|failed|aborted|stopped|expired)$/i;
 const QUOTA_EXHAUSTION_ERROR_RE =
@@ -311,6 +320,149 @@ function findUncheckedActivePlan(cwd) {
   return null;
 }
 
+function isTokenEconomizerActive() {
+  const envVal = String(process.env.ASW_TOKEN_ECONOMIZER_ENABLED ?? "").trim().toLowerCase();
+  return !(envVal === "0" || envVal === "false" || envVal === "no" || envVal === "off");
+}
+
+function listFreshCompletedPlanCandidates(cwd, nowMs) {
+  const plansDir = join(cwd, ".asw", "plans");
+  if (!existsSync(plansDir)) return [];
+  return readdirSync(plansDir)
+    .filter((f) => f.endsWith(".md") && !IGNORED_PLAN_NAMES.has(f.toLowerCase()))
+    .map((f) => {
+      const fullPath = join(plansDir, f);
+      return { name: f, fullPath, mtimeMs: statSync(fullPath).mtimeMs };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)
+    .filter((c) => nowMs - c.mtimeMs <= TELEMETRY_COMPLETE_WINDOW_MS);
+}
+
+function countCompletedItemsIfClean(content) {
+  const frontmatterStatus = extractFrontmatterStatus(content);
+  if (SKIP_COMPLETED_TELEMETRY_STATUSES.has(frontmatterStatus)) return 0;
+  const checkedMatches = content.match(/^[ \t]*-\s+\[[xX]\]\s+/gm) || [];
+  const uncheckedMatches = content.match(/^[ \t]*-\s+\[ \]\s+.+$/gm) || [];
+  const unresolvedTriage = (content.match(/^[ \t]*-\s*\[(?:intent_gap|bad_plan|patch)\][^\r\n]*$/gim) || [])
+    .filter((line) => !/\b(?:RESOLVED|REVERTED|DONE|FIXED)\b/i.test(line));
+  if (checkedMatches.length > 0 && uncheckedMatches.length === 0 && unresolvedTriage.length === 0) {
+    return checkedMatches.length;
+  }
+  return 0;
+}
+
+function isFreshModelUsageReceipt(cwd, planMtimeMs, nowMs) {
+  const receiptPath = join(cwd, ".asw", "state", "last-model-usage-report.json");
+  if (!existsSync(receiptPath)) return false;
+  try {
+    const st = statSync(receiptPath);
+    const parsed = JSON.parse(readFileSync(receiptPath, "utf8"));
+    if (String(parsed?.scope ?? "").trim().toLowerCase() !== "both") return false;
+    const rawTs = Number(parsed?.ts);
+    const receiptTsMs = Number.isFinite(rawTs) && rawTs > 0
+      ? (rawTs > 1e11 ? rawTs : rawTs * 1000)
+      : st.mtimeMs;
+    return receiptTsMs >= Math.floor(planMtimeMs) && nowMs - receiptTsMs <= TELEMETRY_COMPLETE_WINDOW_MS;
+  } catch {
+    return false;
+  }
+}
+
+function parseTranscriptLine(line) {
+  if (!line) return null;
+  try {
+    const parsed = JSON.parse(line);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function transcriptHasRenderedModelTable(payload) {
+  const transcriptPath = payload?.transcriptPath;
+  if (typeof transcriptPath !== "string" || !transcriptPath.trim() || !existsSync(transcriptPath)) {
+    return false;
+  }
+  try {
+    const rows = readFileSync(transcriptPath, "utf8")
+      .split(/\r?\n/)
+      .map(parseTranscriptLine)
+      .filter(Boolean);
+    let startIdx = 0;
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const rowType = String(rows[i].type ?? "").toUpperCase();
+      const rowRole = String(rows[i].role ?? "").toUpperCase();
+      if (rowType === "USER_INPUT" || rowRole === "USER_INPUT") {
+        startIdx = i + 1;
+        break;
+      }
+    }
+    for (let i = startIdx; i < rows.length; i += 1) {
+      if (String(rows[i].type ?? "").toUpperCase() !== "PLANNER_RESPONSE") continue;
+      const body = String(rows[i].content ?? rows[i].text ?? "");
+      if (body.includes("| Model | Backend | Calls |")) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isPlanTelemetrySatisfied(cwd, payload, planMtimeMs, nowMs) {
+  return isFreshModelUsageReceipt(cwd, planMtimeMs, nowMs) || transcriptHasRenderedModelTable(payload);
+}
+
+function claimOneShotTelemetryGuard(cwd, signature, nowMs) {
+  const stateDir = join(cwd, ".asw", "state");
+  const guardPath = join(stateDir, ".telemetry-stop-guard.json");
+  let guard = { seen: {} };
+  if (existsSync(guardPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(guardPath, "utf8"));
+      if (parsed && typeof parsed.seen === "object" && parsed.seen !== null) {
+        guard = { seen: { ...parsed.seen } };
+      }
+    } catch {
+      guard = { seen: {} };
+    }
+  }
+  if (guard.seen[signature]) return false;
+  guard.seen[signature] = nowMs;
+  const tmpPath = `${guardPath}.${process.pid}.${nowMs}.tmp`;
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(tmpPath, `${JSON.stringify(guard, null, 2)}\n`, "utf8");
+    renameSync(tmpPath, guardPath);
+    return true;
+  } catch {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // fail-open
+    }
+    return false;
+  }
+}
+
+function findCompletedPlanMissingTelemetry(cwd, payload) {
+  if (!isTokenEconomizerActive()) return null;
+  try {
+    const nowMs = Date.now();
+    for (const candidate of listFreshCompletedPlanCandidates(cwd, nowMs)) {
+      const checkedCount = countCompletedItemsIfClean(readFileSync(candidate.fullPath, "utf8"));
+      if (checkedCount === 0) continue;
+      if (isPlanTelemetrySatisfied(cwd, payload, candidate.mtimeMs, nowMs)) {
+        return null;
+      }
+      const signature = `${candidate.name}:${checkedCount}`;
+      return claimOneShotTelemetryGuard(cwd, signature, nowMs) ? { planName: candidate.name } : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 const payload = readPayload();
 const cwd = resolveWorkspaceCwd(payload);
 
@@ -340,6 +492,14 @@ if (
     if (payload.terminationReason === "NO_TOOL_CALL" || payload.fullyIdle === true) {
       foldTranscriptOnStop(payload, cwd);
     }
-    process.stdout.write(JSON.stringify({ decision: "" }));
+    const missingTelemetry = findCompletedPlanMissingTelemetry(cwd, payload);
+    if (missingTelemetry) {
+      process.stdout.write(JSON.stringify({
+        decision: "continue",
+        reason: `Mandatory Per-Model Token Telemetry Gate: Plan '.asw/plans/${missingTelemetry.planName}' completed without printing per-model token usage. Run 'python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .' and render the Markdown per-model token usage table directly in your final response.`,
+      }));
+    } else {
+      process.stdout.write(JSON.stringify({ decision: "" }));
+    }
   }
 }

@@ -65,3 +65,8 @@ For automated, low-latency (< 5 ms) Mode 0–5 routing, active skill selection, 
   Routes broken caller defects to `[patch]` or `[bad_plan]` (severity >= 4) and out-of-scope notes to `[defer]`.
 - **Hardware-Aware VRAM Selection:**
   `decision_router.py` automatically checks available GPU memory via `nvidia-smi` and safely routes to `cpu` on low-VRAM GPUs (e.g. GTX 1060 3GB with < 2048 MiB free) and `cuda` on GPUs with >= 2048 MiB free and >= 4096 MiB total.
+
+## Loop A Guarded Decision Graph & Sidecar Utility Reranking (`skill_loop_engine.py`)
+- **Zero-LLM Guarded Fast-Path (`GuardedDecisionGraph`):** Content-addressed (`SHA-256`) decision nodes (`selective_skill_retrieve`, `pre_review_gate`) run with `0` LLM calls when guards hold; any `SHA-256` state drift, ambiguity, missing permission/dependency, or auth/safety bypass attempt returns `RETURN_TO_REASONING_MODEL`.
+- **False-Positive Suppression (`SKILL_NEGATIVE_EXAMPLES`):** Suppresses ambiguous generic cues (`risk`, `schema`, `query`, `indexes`, `state`, `components`) unless strong domain anchors co-occur.
+- **Fail-Open Sidecar Utility Reranking:** When `.antigravity/skill_loop_state/skill_registry.json` exists, `DecisionRouter.select_skills` filters out `status == "deprecated"` skills and applies bounded `measured_utility` priors (`[-0.35, +0.35]`) before capping at `<= 8` skills; missing/malformed sidecar state fails open with zero overhead.

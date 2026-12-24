@@ -494,7 +494,8 @@ Before declaring completion of any task or program, verify all applicable items:
 - documentation impact handled;
 - temporary artifacts contained;
 - unrelated user changes preserved;
-- known limitations and risks disclosed.
+- known limitations and risks disclosed;
+- **mandatory completion token telemetry:** run `python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .` and render the Markdown per-model token usage table (`last_task` + `session`) directly in your final response.
 
 **Hard Rule:** It is strictly prohibited to declare "100% complete" based on narrative summaries or mocked unit tests alone. Completion requires machine-verifiable plan/task-graph closure, real-surface runtime proof, and independent `Gemini 4 Neon (High)` auditor sign-off and cross-family opposition review sign-off by **Claude Opus 5.5**.
 

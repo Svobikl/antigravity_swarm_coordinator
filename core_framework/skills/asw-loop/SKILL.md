@@ -147,6 +147,8 @@ Stop and report instead of guessing when:
 
 ## Final Output
 
+Run `python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .` and render the Markdown per-model token usage table (`last_task` + `session`) directly in your final completion response:
+
 ```text
 Criterion ledger:
 Tests:

@@ -521,6 +521,37 @@ def run_local_helium_task(
     )
 
 
+def _should_skip_default_ledger(ledger_path: Path | None, env_ledger: str) -> bool:
+    if ledger_path is not None or env_ledger:
+        return False
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return True
+    return os.environ.get("ASW_SKIP_TOKEN_LEDGER", "").strip().lower() in ("1", "true", "yes")
+
+
+def _append_global_token_ledger(line: str) -> None:
+    global_dest = Path.home() / ".gemini" / ".asw-token-usage-ledger.jsonl"
+    try:
+        global_dest.parent.mkdir(parents=True, exist_ok=True)
+        with global_dest.open("a", encoding="utf-8") as ghandle:
+            ghandle.write(line)
+    except OSError:
+        pass
+
+
+def _compute_usage_counts(
+    usage: dict[str, Any] | None, prompt_chars: int, output_chars: int
+) -> tuple[int, int, bool]:
+    has_exact = isinstance(usage, dict) and any(
+        k in usage for k in ("prompt_tokens", "input_tokens", "completion_tokens", "output_tokens")
+    )
+    if has_exact and isinstance(usage, dict):
+        inp = int(usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0)
+        out = int(usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0)
+        return inp, out, True
+    return max(0, prompt_chars // 4), max(0, output_chars // 4), False
+
+
 def record_token_usage(
     *,
     model: str,
@@ -533,20 +564,14 @@ def record_token_usage(
     """Append one local LLM token-usage record to repo and global ledgers."""
     import uuid
 
-    dest = ledger_path or (Path.cwd() / ".asw" / "state" / "token_usage_ledger.jsonl")
+    default_dest = Path.cwd() / ".asw" / "state" / "token_usage_ledger.jsonl"
+    env_ledger = os.environ.get("ASW_TOKEN_USAGE_LEDGER", "").strip()
+    if _should_skip_default_ledger(ledger_path, env_ledger):
+        return default_dest
+
+    dest = ledger_path or (Path(env_ledger) if env_ledger else default_dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    has_exact = isinstance(usage, dict) and (
-        "prompt_tokens" in usage
-        or "input_tokens" in usage
-        or "completion_tokens" in usage
-        or "output_tokens" in usage
-    )
-    if has_exact and isinstance(usage, dict):
-        inp = int(usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0)
-        out = int(usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0)
-    else:
-        inp = max(0, prompt_chars // 4)
-        out = max(0, output_chars // 4)
+    inp, out, has_exact = _compute_usage_counts(usage, prompt_chars, output_chars)
     entry = {
         "call_id": uuid.uuid4().hex,
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -560,14 +585,8 @@ def record_token_usage(
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     with dest.open("a", encoding="utf-8") as handle:
         handle.write(line)
-    if ledger_path is None and not os.environ.get("PYTEST_CURRENT_TEST"):
-        global_dest = Path.home() / ".gemini" / ".asw-token-usage-ledger.jsonl"
-        try:
-            global_dest.parent.mkdir(parents=True, exist_ok=True)
-            with global_dest.open("a", encoding="utf-8") as ghandle:
-                ghandle.write(line)
-        except OSError:
-            pass
+    if ledger_path is None and not env_ledger:
+        _append_global_token_ledger(line)
     return dest
 
 

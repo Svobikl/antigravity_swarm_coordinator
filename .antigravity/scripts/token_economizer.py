@@ -38,6 +38,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1879,6 +1880,99 @@ def _find_latest_user_prompt_offset(tp: Path) -> int:
     return 0
 
 
+def _load_sibling_skill_loop_engine() -> Any:
+    sibling = Path(__file__).resolve().parent / "skill_loop_engine.py"
+    if not sibling.is_file():
+        return None
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("skill_loop_engine", sibling)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["skill_loop_engine"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _resolve_skill_loop_telemetry_path(
+    repo_path: Path, state_root: str | Path | None, eff_state_root: Path
+) -> Path:
+    if state_root is not None:
+        return eff_state_root / "skill_loop_telemetry.jsonl"
+    if (repo_path / ".antigravity").is_dir():
+        return repo_path / ".antigravity" / "skill_loop_state" / "telemetry.jsonl"
+    return eff_state_root / "skill_loop_telemetry.jsonl"
+
+
+def _read_jsonl_rows(dest: Path) -> list[dict[str, Any]]:
+    if not dest.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    for raw in dest.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not raw.strip():
+            continue
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            rows.append(obj)
+    return rows
+
+
+def _write_jsonl_atomic(dest: Path, rows: list[dict[str, Any]]) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    text = "\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(dest.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        os.replace(tmp_path, dest)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
+def _upsert_skill_loop_telemetry_row(dest: Path, rec_dict: dict[str, Any]) -> None:
+    rows = _read_jsonl_rows(dest)
+    sig = (rec_dict.get("run_id"), rec_dict.get("reasoning_calls"), rec_dict.get("tool_calls"))
+    updated = False
+    for idx, row in enumerate(rows):
+        row_sig = (row.get("run_id"), row.get("reasoning_calls"), row.get("tool_calls"))
+        if row_sig == sig:
+            return
+        if row.get("run_id") == rec_dict.get("run_id"):
+            rows[idx] = rec_dict
+            updated = True
+            break
+    if not updated:
+        rows.append(rec_dict)
+    _write_jsonl_atomic(dest, rows)
+
+
+def _fold_skill_loop_telemetry(
+    transcript_path: str | Path,
+    repo_path: Path,
+    state_root: str | Path | None,
+    eff_state_root: Path,
+) -> bool:
+    """Upsert sanitized Loop B RunTelemetryRecord when ASW_SKILL_LOOP_ENABLED is enabled."""
+    if not _read_bool_config_flag("ASW_SKILL_LOOP_ENABLED", "skill_loop_enabled", repo=repo_path, default=True):
+        return False
+    try:
+        eng = _load_sibling_skill_loop_engine()
+        if eng is None:
+            return False
+        rec = eng.collect_post_run_telemetry(transcript_path)
+        dest = _resolve_skill_loop_telemetry_path(repo_path, state_root, eff_state_root)
+        _upsert_skill_loop_telemetry_row(dest, rec.to_dict())
+        return True
+    except (OSError, ValueError, TypeError, ImportError):
+        return False
+
+
 def fold_transcript(
     transcript_path: str | Path,
     repo: str | Path | None = None,
@@ -1918,6 +2012,10 @@ def fold_transcript(
     if tracker.samples:
         tracker.save(env_path)
 
+    skill_loop_recorded = _fold_skill_loop_telemetry(
+        transcript_path, distiller.repo_path, state_root, distiller.state_root
+    )
+
     return {
         "enabled": True,
         "status": "folded",
@@ -1929,6 +2027,7 @@ def fold_transcript(
         "active_facts": len(distiller.active_facts(st)),
         "session_history_count": len(st.get("session_history", [])),
         "cost_spike_tripwire": distiller._last_cost_spike_tripwire,
+        "skill_loop_recorded": skill_loop_recorded,
         "opt_tokens": 0.0,
         "rendered": st.get("rendered", ""),
     }
@@ -3007,6 +3106,21 @@ def _accumulate_usage_bucket(
         bucket["exact"] = False
 
 
+def _parse_iso_epoch(raw: str) -> float | None:
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    if s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
 def _parse_ledger_row(
     raw: str,
     *,
@@ -3022,8 +3136,14 @@ def _parse_ledger_row(
     if not isinstance(row, dict):
         return None
     ts = str(row.get("ts") or "")
-    if since_ts and ts and ts < since_ts:
-        return None
+    if since_ts and ts:
+        ts_ep = _parse_iso_epoch(ts)
+        since_ep = _parse_iso_epoch(since_ts)
+        if ts_ep is not None and since_ep is not None:
+            if ts_ep < since_ep:
+                return None
+        elif ts < since_ts:
+            return None
     call_id = str(row.get("call_id") or "").strip()
     if call_id and seen_call_ids is not None:
         if call_id in seen_call_ids:
@@ -3120,6 +3240,169 @@ def _find_last_task_start(rows: list[dict[str, Any]]) -> tuple[int, str, str]:
     return last_idx, last_ts, last_model
 
 
+_UUID_HEX_RE_STR = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+_UUID_HEX_FULL_RE = re.compile(rf"^{_UUID_HEX_RE_STR}$")
+_SUBAGENT_CREATED_MARKER = "Created the following subagent:"
+_SUBAGENT_CONV_RE = re.compile(rf'"conversationId"\s*:\s*"({_UUID_HEX_RE_STR})"')
+_SUBAGENT_URI_RE = re.compile(rf'"logAbsoluteUri"\s*:\s*"[^"]*?({_UUID_HEX_RE_STR})[^"]*?"')
+
+
+def _resolve_transcript_default_model(
+    rows: list[dict[str, Any]],
+    initial: str,
+    since_ts: str = "",
+) -> str:
+    if initial != "antigravity-main":
+        return initial
+    since_epoch = _parse_iso_epoch(since_ts) if since_ts else None
+    if since_epoch is not None:
+        latest_before = initial
+        for row in rows:
+            row_epoch = _parse_iso_epoch(str(row.get("created_at") or ""))
+            if row_epoch is not None and row_epoch >= since_epoch:
+                break
+            detected = _extract_settings_model(row)
+            if detected:
+                latest_before = detected
+        if latest_before != "antigravity-main":
+            return latest_before
+    for row in rows:
+        detected = _extract_settings_model(row)
+        if detected:
+            return detected
+    return initial
+
+
+def _filter_rows_since(rows: list[dict[str, Any]], since_ts: str) -> list[dict[str, Any]]:
+    if not since_ts:
+        return rows
+    since_epoch = _parse_iso_epoch(since_ts)
+    if since_epoch is None:
+        return [r for r in rows if str(r.get("created_at") or "") and str(r.get("created_at") or "") >= since_ts]
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        row_epoch = _parse_iso_epoch(str(row.get("created_at") or ""))
+        if row_epoch is None or row_epoch < since_epoch:
+            continue
+        out.append(row)
+    return out
+
+
+def _collect_single_transcript_usage(
+    rows: list[dict[str, Any]],
+    buckets: dict[tuple[str, str], dict[str, Any]],
+    *,
+    start_idx: int = 0,
+    active_model: str = "antigravity-main",
+    since_ts: str = "",
+) -> list[dict[str, Any]]:
+    active_model = _resolve_transcript_default_model(rows, active_model, since_ts=since_ts)
+    slice_rows = _filter_rows_since(rows[start_idx:], since_ts)
+    has_api_usage = any(_extract_usage_from_row(r) is not None for r in slice_rows)
+    for row in slice_rows:
+        detected_model = _extract_settings_model(row)
+        if detected_model:
+            active_model = detected_model
+        usage = _extract_usage_from_row(row)
+        if usage is not None:
+            raw_model = row.get("model")
+            row_model = raw_model.strip() if isinstance(raw_model, str) and raw_model.strip() else active_model
+            _accumulate_usage_bucket(
+                buckets,
+                model=row_model,
+                backend="antigravity",
+                input_tokens=usage["input_tokens"],
+                cache_read_tokens=usage["cache_read_input_tokens"],
+                output_tokens=usage["output_tokens"],
+                exact=True,
+            )
+            continue
+        if has_api_usage:
+            continue
+        est_in, est_out = _estimate_row_io_tokens(row)
+        if est_in > 0 or est_out > 0:
+            _accumulate_usage_bucket(
+                buckets,
+                model=active_model,
+                backend="antigravity",
+                input_tokens=est_in,
+                cache_read_tokens=0,
+                output_tokens=est_out,
+                exact=False,
+            )
+    return slice_rows
+
+
+def _extract_spawn_block_uuids(block: str) -> list[str]:
+    found = _SUBAGENT_CONV_RE.findall(block)
+    if found:
+        return found
+    return _SUBAGENT_URI_RE.findall(block)
+
+
+def _extract_structured_spawn_uuids(spawns: Any) -> list[str]:
+    if not isinstance(spawns, list):
+        return []
+    found: list[str] = []
+    for item in spawns:
+        if not isinstance(item, dict):
+            continue
+        cid = str(item.get("conversationId") or "").strip()
+        if _UUID_HEX_FULL_RE.match(cid):
+            found.append(cid)
+            continue
+        uri = str(item.get("logAbsoluteUri") or "")
+        m = re.search(rf"({_UUID_HEX_RE_STR})", uri)
+        if m:
+            found.append(m.group(1))
+    return found
+
+
+def _extract_row_child_uuids(row: dict[str, Any]) -> list[str]:
+    found = _extract_structured_spawn_uuids(row.get("subagent_spawns"))
+    row_type = str(row.get("type") or "").upper()
+    if row_type == "GENERIC" or isinstance(row.get("tool_result"), dict) or isinstance(row.get("result"), dict):
+        content = str(row.get("content") or row.get("text") or "")
+        if _SUBAGENT_CREATED_MARKER in content:
+            for part in content.split(_SUBAGENT_CREATED_MARKER)[1:]:
+                found.extend(_extract_spawn_block_uuids(part[:800]))
+        elif '"conversationId"' in content and '"logAbsoluteUri"' in content:
+            if "Command exited with code" not in content and "Command output:" not in content:
+                found.extend(_extract_spawn_block_uuids(content))
+    return list(dict.fromkeys(found))
+
+
+def _infer_brain_root(parent_transcript_path: Path, brain_root: Path | None = None) -> Path | None:
+    if brain_root is not None:
+        return Path(brain_root)
+    p = Path(parent_transcript_path)
+    if p.parent.name == "logs" and p.parent.parent.name == ".system_generated":
+        return p.parent.parent.parent.parent
+    return None
+
+
+def _discover_child_transcripts(
+    rows_slice: list[dict[str, Any]],
+    parent_transcript_path: Path,
+    brain_root: Path | None = None,
+) -> list[Path]:
+    inferred_root = _infer_brain_root(parent_transcript_path, brain_root)
+    if inferred_root is None or not inferred_root.is_dir():
+        return []
+    seen_paths: set[Path] = {parent_transcript_path.resolve()}
+    children: list[Path] = []
+    for row in rows_slice:
+        for uid in _extract_row_child_uuids(row):
+            cand = inferred_root / uid / ".system_generated" / "logs" / "transcript.jsonl"
+            if not cand.is_file():
+                continue
+            resolved = cand.resolve()
+            if resolved not in seen_paths:
+                seen_paths.add(resolved)
+                children.append(cand)
+    return children
+
+
 def _collect_transcript_model_usage(
     transcript_path: Path,
     buckets: dict[tuple[str, str], dict[str, Any]],
@@ -3133,33 +3416,45 @@ def _collect_transcript_model_usage(
     start_idx, task_ts, active_model = (0, "", "antigravity-main")
     if task_only:
         start_idx, task_ts, active_model = _find_last_task_start(rows)
-    for row in rows[start_idx:]:
-        detected_model = _extract_settings_model(row)
-        if detected_model:
-            active_model = detected_model
-        usage = _extract_usage_from_row(row)
-        if usage is not None:
-            _accumulate_usage_bucket(
-                buckets,
-                model=active_model,
-                backend="antigravity",
-                input_tokens=usage["input_tokens"],
-                cache_read_tokens=usage["cache_read_input_tokens"],
-                output_tokens=usage["output_tokens"],
-                exact=True,
-            )
+    _collect_single_transcript_usage(rows, buckets, start_idx=start_idx, active_model=active_model)
+    return task_ts
+
+
+def _collect_transcript_tree_usage(
+    transcript_path: Path,
+    buckets: dict[tuple[str, str], dict[str, Any]],
+    *,
+    task_only: bool = False,
+    brain_root: Path | None = None,
+) -> str:
+    """Collect model usage from parent transcript and discovered child subagent transcripts up to depth 2."""
+    root_rows = _load_transcript_dicts(transcript_path)
+    if not root_rows:
+        return ""
+    start_idx, task_ts, active_model = (0, "", "antigravity-main")
+    if task_only:
+        start_idx, task_ts, active_model = _find_last_task_start(root_rows)
+    _collect_single_transcript_usage(
+        root_rows, buckets, start_idx=start_idx, active_model=active_model
+    )
+    child_since = task_ts if task_only else ""
+    visited: set[Path] = {transcript_path.resolve()}
+    queue: list[tuple[Path, list[dict[str, Any]], int]] = [(transcript_path, root_rows, 0)]
+    while queue:
+        cur_path, cur_rows, depth = queue.pop(0)
+        if depth >= 2:
             continue
-        est_in, est_out = _estimate_row_io_tokens(row)
-        if est_in > 0 or est_out > 0:
-            _accumulate_usage_bucket(
-                buckets,
-                model=active_model,
-                backend="antigravity",
-                input_tokens=est_in,
-                cache_read_tokens=0,
-                output_tokens=est_out,
-                exact=False,
-            )
+        for child_path in _discover_child_transcripts(cur_rows, cur_path, brain_root=brain_root):
+            child_resolved = child_path.resolve()
+            if child_resolved in visited:
+                continue
+            visited.add(child_resolved)
+            child_rows = _load_transcript_dicts(child_path)
+            if child_rows:
+                _collect_single_transcript_usage(
+                    child_rows, buckets, since_ts=child_since
+                )
+                queue.append((child_path, child_rows, depth + 1))
     return task_ts
 
 
@@ -3208,8 +3503,43 @@ def _format_model_usage_table(models: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _transcript_spawns_child(candidate: Path, child_uid: str) -> bool:
+    try:
+        raw = candidate.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if child_uid not in raw or (_SUBAGENT_CREATED_MARKER not in raw and '"logAbsoluteUri"' not in raw):
+        return False
+    for row in _load_transcript_dicts(candidate):
+        if child_uid in _extract_row_child_uuids(row):
+            return True
+    return False
+
+
+def _resolve_root_parent_transcript(cand: Path, candidates: list[Path]) -> Path:
+    cur = cand
+    seen: set[Path] = {cur.resolve()}
+    for _ in range(4):
+        cur_uid = cur.parent.parent.parent.name
+        if not _UUID_HEX_FULL_RE.match(cur_uid):
+            break
+        parent_found: Path | None = None
+        for other in candidates[:40]:
+            resolved = other.resolve()
+            if resolved in seen:
+                continue
+            if _transcript_spawns_child(other, cur_uid):
+                parent_found = other
+                break
+        if parent_found is None:
+            break
+        cur = parent_found
+        seen.add(cur.resolve())
+    return cur
+
+
 def _discover_latest_transcript(brain_root: Path | None = None) -> Path | None:
-    """Locate the most recently modified Antigravity transcript.jsonl file."""
+    """Locate the most recently modified Antigravity root transcript.jsonl file."""
     env_path = os.environ.get("ANTIGRAVITY_TRANSCRIPT_PATH", "").strip()
     if env_path and brain_root is None:
         cand = Path(env_path)
@@ -3218,15 +3548,58 @@ def _discover_latest_transcript(brain_root: Path | None = None) -> Path | None:
     root = brain_root if brain_root is not None else (Path.home() / ".gemini" / "antigravity" / "brain")
     if not root.is_dir():
         return None
-    best: tuple[float, Path] | None = None
+    timed_logs: list[tuple[float, Path]] = []
     for log_file in root.glob("*/.system_generated/logs/transcript.jsonl"):
         try:
             mtime = log_file.stat().st_mtime
         except OSError:
             continue
-        if best is None or mtime > best[0]:
-            best = (mtime, log_file)
-    return best[1] if best is not None else None
+        timed_logs.append((mtime, log_file))
+    if not timed_logs:
+        return None
+    timed_logs.sort(key=lambda item: item[0], reverse=True)
+    ordered = [item[1] for item in timed_logs]
+    return _resolve_root_parent_transcript(ordered[0], ordered)
+
+
+def _resolve_usage_ledgers(
+    eff_repo: Path,
+    ledger_path: Path | str | None,
+    global_ledger_path: Path | str | None,
+) -> tuple[Path, Path | None]:
+    eff_ledger = Path(ledger_path) if ledger_path else (eff_repo / ".asw" / "state" / "token_usage_ledger.jsonl")
+    if global_ledger_path is not None:
+        return eff_ledger, Path(global_ledger_path)
+    if ledger_path is None:
+        return eff_ledger, Path.home() / ".gemini" / ".asw-token-usage-ledger.jsonl"
+    return eff_ledger, None
+
+
+def _write_model_usage_receipt(eff_repo: Path, norm_scope: str, result: dict[str, Any]) -> None:
+    receipt_path = eff_repo / ".asw" / "state" / "last-model-usage-report.json"
+    write_json_atomic(
+        receipt_path,
+        {
+            "ts": int(time.time() * 1000),
+            "iso_ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "scope": norm_scope,
+            "transcript_path": result["transcript_path"],
+            "total_input_tokens": result["total_input_tokens"],
+            "total_output_tokens": result["total_output_tokens"],
+        },
+    )
+
+
+def _collect_all_ledger_usage(
+    eff_ledger: Path,
+    eff_global_ledger: Path | None,
+    buckets: dict[tuple[str, str], dict[str, Any]],
+    since_filter: str,
+) -> None:
+    seen_call_ids: set[str] = set()
+    _collect_ledger_usage(eff_ledger, buckets, seen_call_ids=seen_call_ids, since_ts=since_filter)
+    if eff_global_ledger is not None and eff_global_ledger.resolve() != eff_ledger.resolve():
+        _collect_ledger_usage(eff_global_ledger, buckets, seen_call_ids=seen_call_ids, since_ts=since_filter)
 
 
 def summarize_model_usage(
@@ -3237,15 +3610,11 @@ def summarize_model_usage(
     repo: Path | str | None = None,
     brain_root: Path | None = None,
     scope: str = "session",
+    write_receipt: bool = False,
 ) -> dict[str, Any]:
     """Aggregate input/output tokens per model across Antigravity transcripts and local LLM ledgers."""
     eff_repo = Path(repo).resolve() if repo else Path.cwd().resolve()
-    eff_ledger = Path(ledger_path) if ledger_path else (eff_repo / ".asw" / "state" / "token_usage_ledger.jsonl")
-    eff_global_ledger = (
-        Path(global_ledger_path)
-        if global_ledger_path is not None
-        else (Path.home() / ".gemini" / ".asw-token-usage-ledger.jsonl" if ledger_path is None else None)
-    )
+    eff_ledger, eff_global_ledger = _resolve_usage_ledgers(eff_repo, ledger_path, global_ledger_path)
     eff_transcript = Path(transcript_path) if transcript_path is not None else _discover_latest_transcript(brain_root)
     norm_scope = str(scope or "session").strip().lower()
     task_only = norm_scope == "task"
@@ -3253,13 +3622,11 @@ def summarize_model_usage(
     buckets: dict[tuple[str, str], dict[str, Any]] = {}
     task_since_ts = ""
     if eff_transcript is not None:
-        task_since_ts = _collect_transcript_model_usage(eff_transcript, buckets, task_only=task_only)
+        task_since_ts = _collect_transcript_tree_usage(
+            eff_transcript, buckets, task_only=task_only, brain_root=brain_root
+        )
 
-    seen_call_ids: set[str] = set()
-    since_filter = task_since_ts if task_only else ""
-    _collect_ledger_usage(eff_ledger, buckets, seen_call_ids=seen_call_ids, since_ts=since_filter)
-    if eff_global_ledger is not None and eff_global_ledger.resolve() != eff_ledger.resolve():
-        _collect_ledger_usage(eff_global_ledger, buckets, seen_call_ids=seen_call_ids, since_ts=since_filter)
+    _collect_all_ledger_usage(eff_ledger, eff_global_ledger, buckets, task_since_ts if task_only else "")
 
     models = sorted(buckets.values(), key=lambda x: (x["backend"], x["model"]))
     result: dict[str, Any] = {
@@ -3287,6 +3654,8 @@ def summarize_model_usage(
             "total_output_tokens": task_sub["total_output_tokens"],
             "markdown_table": task_sub["markdown_table"],
         }
+    if write_receipt:
+        _write_model_usage_receipt(eff_repo, norm_scope, result)
     return result
 
 
@@ -3318,7 +3687,12 @@ def _dispatch_cli_action(args: argparse.Namespace, repo: Path) -> dict[str, Any]
     if args.scan_shortcuts:
         return scan_shortcuts(repo)
     if args.model_usage_report:
-        return summarize_model_usage(transcript_path=args.transcript, repo=repo, scope=args.scope)
+        return summarize_model_usage(
+            transcript_path=args.transcript,
+            repo=repo,
+            scope=args.scope,
+            write_receipt=(repo / ".asw").is_dir(),
+        )
     if args.scorecard:
         return harness_scorecard(repo=repo, state_root=args.state_root)
     if args.fold:

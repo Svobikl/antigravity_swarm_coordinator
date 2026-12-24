@@ -50,3 +50,10 @@ Participate in the bounded implement/build-test/diagnose/fix loop (maximum 5 cyc
 - Never replace trained ML/quantitative models (`.json`, `.txt`, `.onnx`, `.pt`), mathematical specifications, or external REST APIs with hand-coded `_sigmoid` / linear heuristic formulas, synthetic data interpolations, or catch-all idle-to-action fallbacks.
 - Never trigger live external mutations or orders inside configuration/profile save endpoints without an active execution guard.
 - Always enforce new DB status flags (`SUSPENDED`, rate-limit tiers, threshold overrides) end-to-end across all runtime entrypoints.
+
+## Pre-Review Guarded Decision Checklist (`Loop A`)
+Before escalating a wave to `asw-opposition-reviewer`, pass the zero-LLM `GuardedDecisionGraph("pre_review_gate")` contract across every modified file:
+- **`AST-Metrics` Ratchet (`ast_metrics_bridge.py`):** Run across ALL modified `.py` AND `tests/*.py` (`LCOM4 <= 3`, `CCN <= 15`, `MI >= 40.0`) AND `*.mjs` (`CCN <= 15`) against `--baseline-revision`.
+- **Dual-Tree Mutation Gate (`mutation_verifier.py`):** Verify `STING >= 0.75` on both `core_framework/scripts/` and `.antigravity/scripts/` mirrors.
+- **3-Tree LF BOM-Free Parity:** Ensure edited scripts and `SKILL.md` mirrors (`core_framework/`, `.antigravity/`, `plugins/antigravity-swarm/`) are byte-identical LF with zero UTF-8 BOM.
+- **Privacy & Hygiene Scan:** Confirm `scan_clean` (`--scan-public-repo`), zero `# noqa` / `# type: ignore` waivers, and complete `finally:` temp-dir cleanup.

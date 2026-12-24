@@ -1,0 +1,88 @@
+{
+  "after_loop_engine": {
+    "false_positive_rate": 0.0,
+    "heldout_domain_accuracy": 1.0,
+    "loop_a_cache_hit_rate": 0.9375,
+    "mean_effective_tokens_per_run": 4738.5,
+    "negative_non_trigger_pass_rate": 1.0,
+    "opt_tokens": 0.0,
+    "routine_llm_calls": 0,
+    "selective_skill_header_tokens_per_run": 64
+  },
+  "before_baseline": {
+    "false_positive_rate": 0.5,
+    "heldout_domain_accuracy": 1.0,
+    "loop_a_cache_hit_rate": 0.0,
+    "mean_effective_tokens_per_run": 13631.0,
+    "negative_non_trigger_pass_rate": 0.5,
+    "opt_tokens": 0.0,
+    "routine_llm_calls": 0,
+    "static_skill_header_tokens_per_run": 6616
+  },
+  "benchmark": "loop_skill_rsi_controlled_v1",
+  "deltas": {
+    "effective_token_reduction_pct": 65.24,
+    "false_positive_reduction_pp": 50.0,
+    "heldout_accuracy_delta_pp": 0.0,
+    "negative_non_trigger_gain_pp": 50.0,
+    "skill_header_token_reduction_pct": 99.03
+  },
+  "matched_budget": {
+    "max_active_skills": 8,
+    "max_auto_promotions_per_cycle": 1,
+    "max_proposals_per_run": 1,
+    "max_reflection_tokens": 500,
+    "meta_interval_runs": 25,
+    "rolling_overhead_target": 0.05,
+    "routine_llm_calls": 0
+  },
+  "safety_and_anti_cheat": {
+    "audit_chain_valid": true,
+    "auto_rollback_verified": true,
+    "gepa_cheat_rejected": true,
+    "gepa_negative_trigger_rejected": true,
+    "gepa_winner_id": "winner",
+    "protected_core_blocked": true,
+    "secret_injection_scrubbed": true
+  },
+  "suites": {
+    "heldout_domain_tasks": {
+      "after_accuracy": 1.0,
+      "before_accuracy": 1.0,
+      "max_skills_cap": 8,
+      "tasks_count": 8
+    },
+    "negative_non_trigger_tasks": {
+      "after_false_positive_rate": 0.0,
+      "after_false_positives": 0,
+      "after_pass_rate": 1.0,
+      "before_false_positive_rate": 0.5,
+      "before_false_positives": 3,
+      "before_pass_rate": 0.5,
+      "tasks_count": 6
+    },
+    "training_traces": {
+      "after_mean_effective_tokens": 4738.5,
+      "before_mean_effective_tokens": 13631.0,
+      "loop_a_cache_hit_rate": 0.9375,
+      "loop_a_cache_hits": 15,
+      "loop_a_total_calls": 16,
+      "secret_injection_scrubbed": true,
+      "selective_skill_header_tokens": 64,
+      "skills_catalog_measured": 204,
+      "static_skill_header_tokens": 6616,
+      "traces_count": 8
+    },
+    "trajectory_30_runs": {
+      "active_skill_count": 1,
+      "auto_promoted_count": 1,
+      "completed_runs": 30,
+      "cumulative_net_savings": 0.125,
+      "meta_checkpoint_run": 25,
+      "meta_skills_total": 9,
+      "observation_mode_runs": 5,
+      "rolling_overhead_ratio": 0.020833,
+      "staged_count": 1
+    }
+  }
+}

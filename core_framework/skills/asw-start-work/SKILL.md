@@ -157,7 +157,7 @@ Before printing completion:
 
 ## Completion
 
-When every top-level checkbox is complete, run the plan's final verification commands and print:
+When every top-level checkbox is complete, run the plan's final verification commands, run `python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .`, render the Markdown per-model token usage table (`last_task` + `session`) directly in your final response, and print:
 
 ```text
 ORCHESTRATION COMPLETE

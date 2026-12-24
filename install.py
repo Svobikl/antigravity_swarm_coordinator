@@ -1146,18 +1146,10 @@ def _install_global_runtime_scripts(repo_root: Path, gemini_dir: Path) -> dict[s
         ("token_economizer_installed", "token_economizer.py"),
         ("omniroute_guard_installed", "omniroute_guard.py"),
         ("local_helium_runner_installed", "local_helium_runner.py"),
+        ("skill_loop_engine_installed", "skill_loop_engine.py"),
     )
     for summary_key, filename in script_specs:
-        dest = scripts_dir / filename
-        src = repo_root / ".antigravity" / "scripts" / filename
-        if not src.is_file():
-            src = repo_root / "core_framework" / "scripts" / filename
-        if src.is_file():
-            scripts_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
-            results[summary_key] = True
-        else:
-            results[summary_key] = dest.is_file()
+        results[summary_key] = _deploy_script_mirror(repo_root, gemini_dir, filename)
 
     stale_lhr = scripts_dir / ("local_" + "hydr" + "ogen_runner.py")
     if stale_lhr.is_file() or stale_lhr.is_symlink():
@@ -1226,6 +1218,7 @@ def run_install(
         "token_economizer_installed": False,
         "omniroute_guard_installed": False,
         "local_helium_runner_installed": False,
+        "skill_loop_engine_installed": False,
         "laya_sdk_installed": False,
     }
 

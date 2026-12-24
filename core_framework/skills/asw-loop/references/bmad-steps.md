@@ -54,4 +54,4 @@ To prevent context rot and mid-execution instruction amnesia, `asw-loop`, `asw-s
 - **Action:**
   1. Verify all `- [x]` checkboxes are closed, `## Review Triage Log` has zero unresolved `[intent_gap]`/`[bad_plan]`/`[patch]` items, and `Verdict: ASW APPROVED` is on disk.
   2. If review uncovered a recurring repo pitfall, either automate it into a check or record it in `<!-- bmad:context -->` in `AGENTS.md` and via `memory_manager.py --record-lesson`.
-  3. Present the concise verification summary, `Prompt-to-Code Traceability Matrix`, and cleanup receipts to the user.
+  3. Run `python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .` and render the Markdown per-model token usage table (`last_task` + `session`) directly in your final response alongside the verification summary, `Prompt-to-Code Traceability Matrix`, and cleanup receipts.

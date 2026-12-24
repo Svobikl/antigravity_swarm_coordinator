@@ -32,6 +32,7 @@ In Antigravity, the UI model selector only sets the model of the **main conversa
      `invoke_subagent(TypeName="asw-reviewer", Role="ASW 5-Lens & Opus Reviewer (Neon High)", Model="pro", Prompt="Execute the 5 orthogonal review lenses (blind-hunter, edge-case-hunter with deletion-check & claims-check, verification-gap with caller hop trace, intent-alignment, and opus-cross-family via invoke_opus_reviewer.py --mode diff-review) on .asw/plans/<slug>.md and record findings in ## Review Triage Log.")`
    - Route any verified findings in `## Review Triage Log` (`[intent_gap]`, `[bad_plan]`, `[patch]` via `send_message` to the `asw-implementer` `conversationId`, or `[defer]`) until `Verdict: ASW APPROVED` and 100% of `- [x]` checkboxes are closed.
 5. **Step 5 — Clean Handoff & Memory Sync (`step-05-present`):**
+   - Run `python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .` and render the Markdown per-model token usage table (`last_task` + `session`) directly in the final `ASW REPORT` response.
    - Present the `ASW REPORT` and `Prompt-to-Code Traceability Matrix` after all 3 verification layers and cleanup receipts are complete.
 
 ## Operating Contract
@@ -204,6 +205,8 @@ Reviewer:
 Commit:
 Residual risk:
 ```
+
+Before finalizing `ASW REPORT`, always run `python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .` and render the Markdown per-model token usage table (`last_task` + `session`) directly in your final response.
 
 ## User Intent & Anti-Shortcut Contract (Zero Heuristic Substitution Law)
 - Every ASW execution must begin by declaring `Verbatim User Requirements`, `Authoritative Source of Truth`, and `Forbidden Shortcuts & Heuristics`.

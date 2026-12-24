@@ -68,3 +68,13 @@ Continual adaptation knowledge is synchronized into persistent long-term memory 
   ```bash
   python .antigravity/scripts/rsi_research_scout.py --run-if-due --interval-days 14 --max-papers 5 --json
   ```
+
+## 4-Loop Closed-Loop Skill & Meta-Skill Evolution (`skill_loop_engine.py`)
+Compose closed-loop skill maintenance atop `decision_router.py` and `token_economizer.py::fold_transcript` while keeping `PROTECTED_CORE_FILES` immutable and `routine_llm_calls == 0`:
+- **Loop A (`GuardedDecisionGraph`):** Content-addressed (`SHA-256`) decision nodes (`pre_review_gate`, `selective_skill_retrieve`) with `0` LLM calls; drift or guard failure returns `RETURN_TO_REASONING_MODEL`.
+- **Loop B (`collect_post_run_telemetry`):** Executed inside `fold_transcript` (`ASW_SKILL_LOOP_ENABLED`), extracting sanitized `RunTelemetryRecord` (`skills_loaded`/`used`/`ignored`, `Branch2Skill` retry-repair pairs, secret/injection firewall) and gating `<= 500`-token reflection to failures/regressions/corrections under `5%` overhead.
+- **Loop C (`SkillEvolutionStore`):** 15-field sidecar registry (`skill_registry.json`), 10 canonical root-cause classes, 9 atomic snapshot-backed operations (`CREATE..ROLLBACK`), Jaccard dedup, rejected-patch memory, hash-chained `audit_log.jsonl`, and automatic rollback on regression.
+- **Loop D (`MetaSkillRegistry` & `GEPA`):** 9 versioned meta-skills evaluated every `25` runs using `NetSavings`/`ExpectedROI`, `< 5%` rolling overhead guard, and 8-objective Pareto selection (`<= 1` low-risk auto-promotion/cycle; high-risk staged):
+  ```bash
+  python .antigravity/scripts/skill_loop_engine.py --status
+  ```

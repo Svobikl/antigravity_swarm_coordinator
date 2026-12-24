@@ -34,4 +34,4 @@ Read and obey `.antigravity/rules/GLOBAL_DEVELOPMENT_RULES.md` before code-chang
 - Vault at `~/Documents/AgentMemory` (or `$OBSIDIAN_VAULT_PATH`), advisory cache only (repo disk state always wins).
 - **Recall:** `python .antigravity/scripts/memory_manager.py --recall --project-path . --task-type <code|presentation|research|general>`
 - **Capture:** `--record-preference` on user preferences; `--record-lesson` on corrections/root causes (Zero-Repeat Rule).
-- **Telemetry:** Report per-model usage via `python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo . --json`.
+- **Telemetry (Mandatory at Task Completion):** Run `python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .` and render the Markdown per-model token usage table (`last_task` + `session`) directly in your final response.

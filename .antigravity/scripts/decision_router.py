@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import os
 import platform
 import re
@@ -322,6 +323,8 @@ SKILL_NEGATIVE_EXAMPLES: dict[str, dict[str, list[str]]] = {
             "state machine", "finite state", "stavový automat", "stavový", "automat",
             "state.json", "git", "parser", "parseru", "cli", "daemon", "stop hook",
             "pretooluse", "posttooluse", "webhook", "bash", "python", "pythonu",
+            "harness", "skill", "skills", "agent", "token", "tokens", "llm", "meta-skill",
+            "compact index", "compact indexes", "state inspection", "reusable components",
         ],
         "ambiguous_only_suppress": ["state", "hook", "hooks", "component", "components", "komponenta", "komponenty"],
     },
@@ -331,8 +334,29 @@ SKILL_NEGATIVE_EXAMPLES: dict[str, dict[str, list[str]]] = {
             "inverted index", "document search", "full-text search", "bm25",
             "tfidf", "tf-idf", "vector index", "faiss", "hnsw",
             "list index", "array index", "index.html", "index.ts", "index.js", "python",
+            "compact index", "compact indexes", "skill index", "memory index", "vault index",
         ],
         "ambiguous_only_suppress": ["index", "indexes", "migration", "migrations", "migrace"],
+    },
+    "risk-metrics-calculation": {
+        "strong_anchors": [
+            "value at risk", "portfolio var", "historical var", "parametric var",
+            "cvar", "sharpe", "sortino", "drawdown", "drawdownu", "tail risk", "risk metrics",
+        ],
+        "negative_terms": [
+            "low-risk", "low risk", "high-risk", "high risk", "higher-risk", "higher risk",
+            "residual risk", "blast radius", "refactor", "harness", "migration risk",
+            "javascript", "js", "js config", "const", "let", "es6", "variable", "variables",
+        ],
+        "ambiguous_only_suppress": ["risk", "riziko", "volatility", "volatilita", "var"],
+    },
+    "sql-pro": {
+        "strong_anchors": ["sql", "select ", "create table", "alter table", "cte", "window function", "postgres", "postgresql", "sqlite", "mysql"],
+        "negative_terms": [
+            "json schema", "pydantic schema", "yaml schema", "cli query",
+            "search query", "bm25 query", "graphify query", "obsidian",
+        ],
+        "ambiguous_only_suppress": ["query", "queries", "schema", "dotaz", "dotazy", "database", "databáze", "databázi"],
     },
     "context-hub": {
         "strong_anchors": [
@@ -1898,6 +1922,48 @@ def _import_omniroute_guard() -> object | None:
         return mod
 
 
+def _load_skill_loop_registry(repo_path: Path | str | None = None) -> dict[str, dict[str, object]] | None:
+    """Load optional sidecar skill_registry.json fail-open for utility reranking."""
+    base_dir = Path(repo_path) if repo_path is not None else Path.cwd()
+    reg_path = base_dir / ".antigravity" / "skill_loop_state" / "skill_registry.json"
+    if not reg_path.is_file():
+        return None
+    try:
+        data = json.loads(reg_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _apply_skill_loop_priors(
+    candidates: list[tuple[str, float]],
+    repo_path: Path | str | None = None,
+) -> list[tuple[str, float]]:
+    """Filter deprecated skills and add bounded measured_utility delta [-0.35, 0.35]."""
+    if not candidates:
+        return candidates
+    registry = _load_skill_loop_registry(repo_path)
+    if not registry:
+        return candidates
+    adjusted: list[tuple[str, float]] = []
+    for skill_name, raw_score in candidates:
+        entry = registry.get(skill_name)
+        if not isinstance(entry, dict):
+            adjusted.append((skill_name, float(raw_score)))
+            continue
+        if str(entry.get("status") or "active").lower() == "deprecated":
+            continue
+        try:
+            util = float(entry.get("measured_utility", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            util = 0.0
+        if not math.isfinite(util):
+            util = 0.0
+        delta = max(-0.35, min(0.35, util))
+        adjusted.append((skill_name, float(raw_score) + delta))
+    return adjusted
+
+
 class DecisionRouter:
     """System 1 decision router evaluating developer prompts, diffs, and findings."""
 
@@ -2137,7 +2203,7 @@ class DecisionRouter:
     def _is_adaptive_effort_enabled(self) -> bool:
         return _resolve_adaptive_effort_flag(self.config)
 
-    def route_prompt(self, prompt: str) -> dict[str, object]:
+    def route_prompt(self, prompt: str, *, repo_path: Path | str | None = None) -> dict[str, object]:
         """Route a user prompt into Mode 0-5, Quad-Model Tier, GUI gate, and subagent requirements."""
         if not self.enabled:
             return {
@@ -2210,6 +2276,7 @@ class DecisionRouter:
                     noul=0.2,
                     auto_subskills=auto_subskills,
                     prompt_for_skills=trimmed,
+                    repo_path=repo_path,
                 )
             elif "clarify" in cmd:
                 gui_info = _detect_gui_intent(eval_text, force_action_context=not is_q_only)
@@ -2227,6 +2294,7 @@ class DecisionRouter:
                     noul=0.85 if req_gui else 0.2,
                     auto_subskills=auto_subskills,
                     prompt_for_skills=trimmed,
+                    repo_path=repo_path,
                 )
             elif "test-gui" in cmd:
                 auto_subskills = select_auto_subskills(eval_text, force_action_context=True)
@@ -2245,6 +2313,7 @@ class DecisionRouter:
                     noul=0.9,
                     auto_subskills=auto_subskills[:8],
                     prompt_for_skills=trimmed,
+                    repo_path=repo_path,
                 )
             elif "start-work" in cmd:
                 gui_info = _detect_gui_intent(eval_text, force_action_context=True)
@@ -2261,6 +2330,7 @@ class DecisionRouter:
                     noul=0.2,
                     auto_subskills=auto_subskills,
                     prompt_for_skills=trimmed,
+                    repo_path=repo_path,
                 )
             elif "review" in cmd:
                 return self._build_decision(
@@ -2275,6 +2345,7 @@ class DecisionRouter:
                     noul=0.1,
                     auto_subskills=[],
                     prompt_for_skills=trimmed,
+                    repo_path=repo_path,
                 )
             elif "goal" in cmd:
                 gui_info = _detect_gui_intent(eval_text, force_action_context=not is_q_only)
@@ -2291,6 +2362,7 @@ class DecisionRouter:
                     noul=0.1,
                     auto_subskills=auto_subskills,
                     prompt_for_skills=trimmed,
+                    repo_path=repo_path,
                 )
             elif "cleanup" in cmd:
                 auto_subskills = select_auto_subskills(eval_text, force_action_context=True)
@@ -2308,6 +2380,7 @@ class DecisionRouter:
                     noul=0.1,
                     auto_subskills=auto_subskills[:8],
                     prompt_for_skills=trimmed,
+                    repo_path=repo_path,
                 )
             elif "xhigh" in cmd:
                 gui_info = _detect_gui_intent(eval_text, force_action_context=True)
@@ -2327,6 +2400,7 @@ class DecisionRouter:
                     noul=0.85 if req_gui else 0.3,
                     auto_subskills=auto_subskills[:8],
                     prompt_for_skills=trimmed,
+                    repo_path=repo_path,
                 )
             else:  # asw / asw-loop
                 if cmd == "asw" and is_q_only and not has_test_gui_mod and not has_xhigh:
@@ -2342,6 +2416,7 @@ class DecisionRouter:
                         noul=0.15,
                         auto_subskills=[],
                         prompt_for_skills=trimmed,
+                        repo_path=repo_path,
                     )
 
                 gui_info = _detect_gui_intent(eval_text, force_action_context=has_xhigh)
@@ -2361,6 +2436,7 @@ class DecisionRouter:
                     noul=0.85 if req_gui else 0.3,
                     auto_subskills=auto_subskills[:8],
                     prompt_for_skills=trimmed,
+                    repo_path=repo_path,
                 )
 
         if has_xhigh:
@@ -2382,6 +2458,7 @@ class DecisionRouter:
                 noul=0.85 if req_gui else 0.3,
                 auto_subskills=auto_subskills[:8],
                 prompt_for_skills=trimmed,
+                repo_path=repo_path,
             )
 
         # M2: Implicit multi-step / UI feature prompts & Mode 1 consultation (Bilingual CZ / EN)
@@ -2412,6 +2489,7 @@ class DecisionRouter:
                 noul=0.15,
                 auto_subskills=[],
                 prompt_for_skills=trimmed,
+                repo_path=repo_path,
             )
 
         # Mode 4: Emergency rollback / restore / revert prompts (unless paired with engineering/feature creation verbs)
@@ -2439,6 +2517,7 @@ class DecisionRouter:
                 noul=0.15,
                 auto_subskills=auto_subskills,
                 prompt_for_skills=trimmed,
+                repo_path=repo_path,
             )
             return self._enrich_with_laya(trimmed, base_decision)
 
@@ -2471,6 +2550,7 @@ class DecisionRouter:
                 noul=0.1,
                 auto_subskills=[],
                 prompt_for_skills=trimmed,
+                repo_path=repo_path,
             )
             return self._enrich_with_laya(trimmed, base_decision)
 
@@ -2496,6 +2576,7 @@ class DecisionRouter:
                 noul=noul,
                 auto_subskills=auto_subskills,
                 prompt_for_skills=trimmed,
+                repo_path=repo_path,
             )
             return self._enrich_with_laya(trimmed, base_decision)
 
@@ -2513,6 +2594,7 @@ class DecisionRouter:
                 noul=0.4,
                 auto_subskills=auto_subskills,
                 prompt_for_skills=trimmed,
+                repo_path=repo_path,
             )
             return self._enrich_with_laya(trimmed, base_decision)
 
@@ -2690,7 +2772,9 @@ class DecisionRouter:
             pass
         return base_decision
 
-    def select_skills(self, prompt: str, max_skills: int = 8) -> list[str]:
+    def select_skills(
+        self, prompt: str, max_skills: int = 8, *, repo_path: Path | str | None = None
+    ) -> list[str]:
         """Select up to max_skills (capped at 8) relevant skills using word-boundary + negative-example disambiguation."""
         if not self.enabled:
             return []
@@ -2699,7 +2783,7 @@ class DecisionRouter:
             return CORE_FALLBACK_SKILLS[: min(4, max_skills)]
 
         lower = _strip_quoted_spans(prompt).lower()
-        scored: list[tuple[str, int]] = []
+        scored: list[tuple[str, float]] = []
 
         for skill_name, keywords in CORE_SKILL_CATALOG_KEYWORDS.items():
             matched = [kw for kw in keywords if _matches_term(kw, lower)]
@@ -2730,10 +2814,11 @@ class DecisionRouter:
                     # Strong domain anchors earn an extra disambiguation weight above generic hits
                     score += sum(1 for kw in matched if kw in strong_anchors)
 
-            scored.append((skill_name, score))
+            scored.append((skill_name, float(score)))
 
-        scored.sort(key=lambda x: x[1], reverse=True)
-        selected = [s[0] for s in scored[:max_skills]]
+        ranked = _apply_skill_loop_priors(scored, repo_path=repo_path)
+        ranked.sort(key=lambda x: x[1], reverse=True)
+        selected = [s[0] for s in ranked[:max_skills]]
 
         if not selected:
             return CORE_FALLBACK_SKILLS[: min(4, max_skills)]
@@ -3031,6 +3116,7 @@ class DecisionRouter:
         is_consultation: bool = False,
         auto_subskills: list[str] | None = None,
         prompt_for_skills: str | None = None,
+        repo_path: Path | str | None = None,
     ) -> dict[str, object]:
         all_modes = ["mode_0", "mode_1", "mode_2", "mode_3", "mode_4", "mode_5"]
         probs = {m: 0.05 for m in all_modes}
@@ -3058,7 +3144,7 @@ class DecisionRouter:
 
         remaining_slots = max(0, 8 - len(deduped_auto))
         if remaining_slots > 0 and prompt_for_skills is not None:
-            domain_candidates = self.select_skills(prompt_for_skills, max_skills=8)
+            domain_candidates = self.select_skills(prompt_for_skills, max_skills=8, repo_path=repo_path)
             excluded = (
                 {"implementation-developer", "validator-build-test-agent"}
                 if (is_consultation or execution_mode == "mode_1")
@@ -3490,6 +3576,10 @@ def benchmark_skill_routing(router: DecisionRouter | None = None, max_skills: in
     }
 
 
+def _resolve_cli_repo_dir(repo_arg: str | None) -> Path:
+    return Path(repo_arg) if repo_arg else Path.cwd()
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         try:
@@ -3516,6 +3606,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cue", type=str, default="", help="Lesson cue for scope classification")
     parser.add_argument("--rule", type=str, default="", help="Lesson rule for scope classification")
     parser.add_argument("--project", type=str, default=None, help="Project name for scope classification")
+    parser.add_argument("--repo", type=str, default=None, help="Repository path for sidecar skill loop priors")
     args = parser.parse_args(argv)
     if args.preflight:
         args.mode = "preflight"
@@ -3587,13 +3678,14 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     router = DecisionRouter()
+    repo_dir = _resolve_cli_repo_dir(args.repo)
 
     if args.mode == "preflight":
         out = router.preflight()
     elif args.mode == "route-prompt":
-        out = router.route_prompt(raw_input_text)
+        out = router.route_prompt(raw_input_text, repo_path=repo_dir)
     elif args.mode == "route-effort":
-        routed = router.route_prompt(raw_input_text)
+        routed = router.route_prompt(raw_input_text, repo_path=repo_dir)
         er = routed.get("effort_routing")
         out = dict(er) if isinstance(er, dict) else {}
         out.setdefault("execution_mode", routed.get("execution_mode"))
@@ -3604,7 +3696,7 @@ def main(argv: list[str] | None = None) -> int:
         out.setdefault("helium_backend", routed.get("helium_backend"))
         out.setdefault("device_info", routed.get("device_info"))
     elif args.mode == "select-skills":
-        out = {"selected_skills": router.select_skills(raw_input_text, max_skills=args.max_skills)}
+        out = {"selected_skills": router.select_skills(raw_input_text, max_skills=args.max_skills, repo_path=repo_dir)}
     elif args.mode == "triage-finding":
         out = router.triage_finding(raw_input_text)
     elif args.mode == "classify-scope":
