@@ -320,6 +320,53 @@ def validate_semantic_integrity(program_dir: Path, root_dir: Path, strict_scient
     return errors, res.four_axis_header
 
 
+def _run_program_dir_checks(
+    args: argparse.Namespace,
+    program_dir: Path | None,
+    root_dir: Path,
+) -> tuple[list[str], FourAxisReportHeader | None]:
+    """Run strict-completion and semantic checks gated on an existing program_dir."""
+    errors: list[str] = []
+    requires_dir = any((
+        args.strict_completion,
+        args.check_invariants,
+        args.check_claims,
+        args.check_report_consistency,
+        args.check_semantic_integrity,
+        args.strict_scientific_completion,
+    ))
+    if not requires_dir:
+        return errors, None
+    if program_dir is None or not program_dir.is_dir():
+        errors.append(
+            f"Requested strict/semantic validation requires an existing program directory, "
+            f"but none was found ({args.program_dir or program_dir or 'auto-discovery'})."
+        )
+        return errors, None
+
+    if args.strict_completion:
+        print(f"Validating program completion audit in: {program_dir}")
+        errors.extend(validate_completion_audit(program_dir))
+    if args.check_invariants or args.check_semantic_integrity:
+        print(f"Validating invariants in: {program_dir}")
+        errors.extend(validate_invariants(program_dir))
+    if args.check_claims or args.check_semantic_integrity:
+        print(f"Validating claims in: {program_dir}")
+        errors.extend(validate_claims(program_dir))
+    if args.check_report_consistency or args.check_semantic_integrity:
+        print(f"Validating report consistency across reports in: {program_dir}")
+        errors.extend(validate_report_consistency(program_dir, root_dir))
+
+    four_axis_header = None
+    if args.check_semantic_integrity or args.strict_scientific_completion:
+        print(f"Executing Semantic Integrity Audit in: {program_dir}")
+        sem_errs, four_axis_header = validate_semantic_integrity(
+            program_dir, root_dir, strict_scientific=args.strict_scientific_completion
+        )
+        errors.extend(sem_errs)
+    return errors, four_axis_header
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate Long-Horizon Program State and Semantic Integrity (V4.1)")
     parser.add_argument("--root", type=str, default=".", help="Root repository directory")
@@ -377,38 +424,9 @@ def main() -> int:
     elif args.coverage:
         all_errors.append(f"Specified coverage CSV not found: {args.coverage}")
 
-    # 3. Validate strict completion if requested
-    if args.strict_completion and program_dir:
-        print(f"Validating program completion audit in: {program_dir}")
-        audit_errs = validate_completion_audit(program_dir)
-        all_errors.extend(audit_errs)
-
-    # 4. Validate invariants if requested
-    if (args.check_invariants or args.check_semantic_integrity) and program_dir:
-        print(f"Validating invariants in: {program_dir}")
-        inv_errs = validate_invariants(program_dir)
-        all_errors.extend(inv_errs)
-
-    # 5. Validate claims if requested
-    if (args.check_claims or args.check_semantic_integrity) and program_dir:
-        print(f"Validating claims in: {program_dir}")
-        claim_errs = validate_claims(program_dir)
-        all_errors.extend(claim_errs)
-
-    # 6. Validate report consistency if requested
-    if (args.check_report_consistency or args.check_semantic_integrity) and program_dir:
-        print(f"Validating report consistency across reports in: {program_dir}")
-        cons_errs = validate_report_consistency(program_dir, root_dir)
-        all_errors.extend(cons_errs)
-
-    # 7. Validate full semantic integrity if requested
-    four_axis_header = None
-    if (args.check_semantic_integrity or args.strict_scientific_completion) and program_dir:
-        print(f"Executing Semantic Integrity Audit in: {program_dir}")
-        sem_errs, four_axis_header = validate_semantic_integrity(
-            program_dir, root_dir, strict_scientific=args.strict_scientific_completion
-        )
-        all_errors.extend(sem_errs)
+    # 3-7. Validate program_dir-dependent checks (fail closed if requested without valid program_dir)
+    dir_errs, four_axis_header = _run_program_dir_checks(args, program_dir, root_dir)
+    all_errors.extend(dir_errs)
 
     if four_axis_header:
         print("\n" + "=" * 50)

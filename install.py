@@ -784,6 +784,17 @@ def build_daemon_app():
     app = create_app(router=router)
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="laya-predict")
     default_model = os.environ.get("LAYA_DEFAULT_MODEL", "multilingual")
+    app.router.routes = [r for r in app.router.routes if getattr(r, "path", None) != "/health"]
+
+    @app.get("/health")
+    async def health_check():
+        return JSONResponse(
+            content={
+                "status": "ok",
+                "service": "antigravity-laya-daemon",
+                "default_model": default_model,
+            }
+        )
 
     @app.post("/predict")
     async def predict_alias(request: Request):
@@ -817,7 +828,7 @@ def main() -> None:
             super().connection_made(transport)
 
     host = os.environ.get("LAYA_HOST", "127.0.0.1")
-    port = int(os.environ.get("LAYA_PORT", "8765"))
+    port = int(os.environ.get("LAYA_PORT", "8766"))
     log_level = os.environ.get("LAYA_LOG_LEVEL", "warning")
     uvicorn.run(
         build_daemon_app(),
@@ -994,7 +1005,7 @@ def ensure_laya_installed(
             "    <key>LAYA_HOST</key>\n"
             "    <string>127.0.0.1</string>\n"
             "    <key>LAYA_PORT</key>\n"
-            "    <string>8765</string>\n"
+            "    <string>8766</string>\n"
             "    <key>LAYA_DEVICE</key>\n"
             "    <string>cpu</string>\n"
             "    <key>LAYA_MODELS</key>\n"
@@ -1167,6 +1178,13 @@ def _install_global_runtime_scripts(repo_root: Path, gemini_dir: Path) -> dict[s
         ("omniroute_guard_installed", "omniroute_guard.py"),
         ("local_helium_runner_installed", "local_helium_runner.py"),
         ("skill_loop_engine_installed", "skill_loop_engine.py"),
+        ("memory_manager_installed", "memory_manager.py"),
+        ("invoke_opus_reviewer_installed", "invoke_opus_reviewer.py"),
+        ("bmad_lint_spine_installed", "bmad_lint_spine.py"),
+        ("rsi_research_scout_installed", "rsi_research_scout.py"),
+        ("sync_harness_experience_installed", "sync_harness_experience.py"),
+        ("validate_agent_setup_installed", "validate_agent_setup.py"),
+        ("swarm_selftest_installed", "swarm_selftest.py"),
     )
     for summary_key, filename in script_specs:
         results[summary_key] = _deploy_script_mirror(repo_root, gemini_dir, filename)
@@ -1211,6 +1229,58 @@ def _ensure_laya_daemon_after_install(
         return False
 
 
+def _load_swarm_selftest(repo_root: Path, home_dir: Path):
+    """Load swarm_selftest.py from installed home scripts or repository fallbacks."""
+    for cand in (
+        home_dir / ".gemini" / "scripts" / "swarm_selftest.py",
+        repo_root / ".antigravity" / "scripts" / "swarm_selftest.py",
+        repo_root / "core_framework" / "scripts" / "swarm_selftest.py",
+    ):
+        if cand.is_file():
+            spec = importlib.util.spec_from_file_location("swarm_selftest_inst", cand)
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+    return None
+
+
+def _run_post_install_selftest(
+    repo_root: Path,
+    home_dir: Path,
+    *,
+    skip_selftest: bool = False,
+    force: bool = False,
+) -> dict[str, object]:
+    """Run stdlib-only swarm_selftest suite after install unless skipped or inside pytest."""
+    env_skip = os.environ.get("ASW_SKIP_SELFTEST") == "1" or bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    if skip_selftest or (not force and env_skip):
+        return {
+            "selftest_ran": False,
+            "selftest_passed": None,
+            "selftest_total": 0,
+            "selftest_failed": 0,
+            "selftest_failures": [],
+        }
+    mod = _load_swarm_selftest(repo_root, home_dir)
+    if mod is None:
+        return {
+            "selftest_ran": False,
+            "selftest_passed": False,
+            "selftest_total": 0,
+            "selftest_failed": 1,
+            "selftest_failures": ["swarm_selftest.py not found"],
+        }
+    st_res = mod.run_selftest(repo_root, home_dir)
+    return {
+        "selftest_ran": True,
+        "selftest_passed": bool(st_res.get("passed", False)),
+        "selftest_total": int(st_res.get("total", 0)),
+        "selftest_failed": int(st_res.get("failed", 0)),
+        "selftest_failures": list(st_res.get("failures", [])),
+    }
+
+
 def run_install(
     *,
     repo_root: Path,
@@ -1230,6 +1300,7 @@ def run_install(
     skip_ast_metrics: bool = False,
     install_laya: bool = False,
     disable_decision_model: bool = False,
+    skip_selftest: bool = False,
 ) -> dict[str, object]:
     gemini_dir = home_dir / ".gemini"
     config_dir = gemini_dir / "config"
@@ -1564,7 +1635,7 @@ def run_install(
     base_decision_cfg["enabled"] = not disable_decision_model
     if laya_status.get("use_daemon") and not disable_decision_model:
         base_decision_cfg["use_daemon"] = True
-        base_decision_cfg["server_url"] = "http://127.0.0.1:8765"
+        base_decision_cfg["server_url"] = "http://127.0.0.1:8766"
     cfg_json = json.dumps(base_decision_cfg, indent=2) + "\n"
     gemini_dir.mkdir(parents=True, exist_ok=True)
     (gemini_dir / "decision_config.json").write_text(cfg_json, encoding="utf-8", newline="\n")
@@ -1602,6 +1673,7 @@ def run_install(
         home_dir=home_dir,
     )
 
+    summary.update(_run_post_install_selftest(repo_root, home_dir, skip_selftest=skip_selftest))
     return summary
 
 
@@ -1634,6 +1706,7 @@ def main() -> int:
         action="store_true",
         help="Disable System 1 Decision Router (for low-RAM or constrained PCs)",
     )
+    parser.add_argument("--skip-selftest", action="store_true", help="Skip running post-install self-test suite")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent
@@ -1657,9 +1730,10 @@ def main() -> int:
         skip_ast_metrics=args.skip_ast_metrics,
         install_laya=args.install_laya,
         disable_decision_model=args.disable_decision_model,
+        skip_selftest=args.skip_selftest,
     )
     print(json.dumps(res, indent=2))
-    return 0
+    return 1 if int(res.get("selftest_failed", 0) or 0) > 0 else 0
 
 
 if __name__ == "__main__":

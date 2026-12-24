@@ -31,11 +31,15 @@ from pathlib import Path
 from typing import Sequence
 
 # Ensure harness2 package can be imported
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_PARENT_DIR = Path(__file__).resolve().parent.parent
+_REPO_ROOT = _PARENT_DIR.parent
 _ANTIGRAVITY_DIR = _REPO_ROOT / ".antigravity"
+_PARENT_ANTIGRAVITY_DIR = _PARENT_DIR / ".antigravity"
 for p in (_REPO_ROOT, _ANTIGRAVITY_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
+if _PARENT_ANTIGRAVITY_DIR.is_dir() and str(_PARENT_ANTIGRAVITY_DIR) not in sys.path:
+    sys.path.insert(0, str(_PARENT_ANTIGRAVITY_DIR))
 
 try:
     from harness2.core import context, library, sim
@@ -245,7 +249,8 @@ def sync_experience_file(
     vault = resolve_obsidian_vault(vault_dir)
     target_dir = vault / "projects" / project / "experiences"
     target_dir.mkdir(parents=True, exist_ok=True)
-    target_file = target_dir / f"{domain}.md"
+    safe_domain = domain.replace("/", "_").replace("\\", "_")
+    target_file = target_dir / f"{safe_domain}.md"
 
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     task_section = _format_task_section(task_id, fields)
@@ -311,12 +316,13 @@ def _merge_task_into_note(
     # Check if task already exists
     pattern = rf"(###\s+{re.escape(task_id)}\b.*?)(?=\n###|\Z)"
     if re.search(pattern, note, re.DOTALL):
-        note = re.sub(pattern, task_section.strip() + "\n", note, flags=re.DOTALL)
+        replacement = task_section.strip() + "\n"
+        note = re.sub(pattern, lambda _m: replacement, note, flags=re.DOTALL)
     else:
         if "## Tasks" in note:
             note = re.sub(
                 r"(##\s+Tasks[^\r\n]*\n)",
-                rf"\1\n{task_section}\n",
+                lambda _m: f"{_m.group(1)}\n{task_section}\n",
                 note,
                 count=1,
             )
@@ -408,7 +414,8 @@ def _write_sim_domain_note(
 ) -> Path:
     target_dir = vault / "projects" / project / "experiences"
     target_dir.mkdir(parents=True, exist_ok=True)
-    target_file = target_dir / f"{domain}.md"
+    safe_domain = domain.replace("/", "_").replace("\\", "_")
+    target_file = target_dir / f"{safe_domain}.md"
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     note_txt = target_file.read_text(encoding="utf-8") if target_file.is_file() else ""
     for prob_id, section in entries:

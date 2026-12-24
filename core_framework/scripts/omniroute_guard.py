@@ -1024,12 +1024,65 @@ def probe_local_omniroute_models(
         }
 
 
-def _is_local_model_id(model_id: str) -> bool:
+_CLOUD_MODEL_PREFIXES: tuple[str, ...] = (
+    "openrouter/",
+    "free/",
+    "gemini-",
+    "claude-",
+    "gpt-",
+    "openai/",
+    "anthropic/",
+    "google/",
+)
+_FREE_CLOUD_MODEL_SET = frozenset(m.lower() for m in DEFAULT_FREE_CLOUD_MODELS)
+
+
+def _is_cloud_model_id(model_id: str) -> bool:
     low = model_id.strip().lower()
-    return low.startswith(("ollama/", "lmstudio/", "local/")) or low.endswith(":local")
+    return low in _FREE_CLOUD_MODEL_SET or low.startswith(_CLOUD_MODEL_PREFIXES)
 
 
-def _partition_models(models: list[str] | None) -> tuple[list[str], list[str]]:
+def _is_local_model_id(
+    model_id: str,
+    *,
+    local_endpoint: str | None = None,
+    discovered_models: list[str] | tuple[str, ...] | set[str] | None = None,
+) -> bool:
+    low = model_id.strip().lower()
+    if not low:
+        return False
+    if low.startswith(("ollama/", "lmstudio/", "local/")) or low.endswith(":local"):
+        return True
+    if _is_cloud_model_id(low):
+        return False
+    if discovered_models and any(str(m).strip().lower() == low for m in discovered_models):
+        return True
+    if local_endpoint:
+        try:
+            _validate_custom_local_endpoint(local_endpoint, user_provided=True)
+            return True
+        except OmniRouteSecurityError:
+            return False
+    return False
+
+
+def _collect_discovered_models(discovered_servers: list[dict[str, Any]] | None) -> list[str]:
+    found: list[str] = []
+    for srv in discovered_servers or ():
+        if isinstance(srv, dict):
+            for m in srv.get("models") or ():
+                s = str(m).strip()
+                if s and s not in found:
+                    found.append(s)
+    return found
+
+
+def _partition_models(
+    models: list[str] | None,
+    *,
+    local_endpoint: str | None = None,
+    discovered_models: list[str] | tuple[str, ...] | set[str] | None = None,
+) -> tuple[list[str], list[str]]:
     local_list = list(DEFAULT_LOCAL_MODELS)
     cloud_list = list(DEFAULT_FREE_CLOUD_MODELS)
     if models:
@@ -1037,7 +1090,7 @@ def _partition_models(models: list[str] | None) -> tuple[list[str], list[str]]:
             s = str(m).strip()
             if not s:
                 continue
-            if _is_local_model_id(s):
+            if _is_local_model_id(s, local_endpoint=local_endpoint, discovered_models=discovered_models):
                 if s not in local_list:
                     local_list.insert(0, s)
             else:
@@ -1062,7 +1115,10 @@ def build_consent_prompt(
 ) -> dict[str, Any]:
     """Return a 3-choice ask_question prompt enforcing explicit task-scoped consent."""
     validated = validate_omniroute_endpoint(endpoint)
-    local_models, free_cloud_models = _partition_models(models)
+    local_ep = endpoint if str(validated["endpoint"]).rstrip("/") != DEFAULT_OMNIROUTE_ENDPOINT.rstrip("/") else None
+    local_models, free_cloud_models = _partition_models(
+        models, local_endpoint=local_ep, discovered_models=_collect_discovered_models(discovered_servers)
+    )
     resolved_lang = detect_prompt_language(user_prompt, lang=lang)
     is_critical = bool(critical_quota_detected or trigger_reason == "critical_quota_minimum")
     resolved_threshold = _resolve_critical_quota_pct(critical_threshold_pct)
@@ -1180,7 +1236,10 @@ def build_opus_exhaustion_prompt(
 ) -> dict[str, Any]:
     """Return the 3-way fallback prompt when Claude Opus 5.5 credits exhaust during review."""
     validated = validate_omniroute_endpoint(endpoint)
-    local_models, free_cloud_models = _partition_models(models)
+    local_ep = endpoint if str(validated["endpoint"]).rstrip("/") != DEFAULT_OMNIROUTE_ENDPOINT.rstrip("/") else None
+    local_models, free_cloud_models = _partition_models(
+        models, local_endpoint=local_ep, discovered_models=_collect_discovered_models(discovered_servers)
+    )
     all_models = local_models + free_cloud_models
     resolved_lang = detect_prompt_language(user_prompt, lang=lang)
     if resolved_lang == "cs":
@@ -1289,6 +1348,55 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
+def _validate_local_consent_model(
+    chosen_model: str,
+    *,
+    explicit_local_endpoint: str | None,
+    discovered_models: list[str] | tuple[str, ...] | set[str] | None,
+) -> None:
+    if _is_local_model_id(
+        chosen_model,
+        local_endpoint=explicit_local_endpoint,
+        discovered_models=discovered_models,
+    ):
+        return
+    if explicit_local_endpoint is None and not _is_cloud_model_id(chosen_model):
+        discovered = discover_local_model_endpoints(timeout=0.2).get("models") or []
+        if _is_local_model_id(chosen_model, discovered_models=discovered):
+            return
+    raise ValueError(
+        f"approve_local_only requires a local model prefix (ollama/, lmstudio/, local/) or validated local endpoint; got '{chosen_model}'."
+    )
+
+
+def _resolve_local_consent_target(
+    selected_model: str | None,
+    *,
+    validated: dict[str, Any],
+    local_endpoint: str | None,
+    user_provided_endpoint: bool,
+    discovered_models: list[str] | tuple[str, ...] | set[str] | None,
+) -> tuple[str, str]:
+    validated_local = (
+        _validate_custom_local_endpoint(local_endpoint, user_provided=True)
+        if local_endpoint is not None
+        else None
+    )
+    chosen_model = (selected_model or DEFAULT_LOCAL_MODELS[0]).strip()
+    target_endpoint = str((validated_local or validated)["endpoint"])
+    is_explicit_local = (
+        validated_local is not None
+        or user_provided_endpoint
+        or target_endpoint.rstrip("/") != DEFAULT_OMNIROUTE_ENDPOINT.rstrip("/")
+    )
+    _validate_local_consent_model(
+        chosen_model,
+        explicit_local_endpoint=target_endpoint if is_explicit_local else None,
+        discovered_models=discovered_models,
+    )
+    return chosen_model, target_endpoint
+
+
 def record_consent_decision(
     task_id: str,
     decision: str,
@@ -1296,6 +1404,8 @@ def record_consent_decision(
     selected_model: str | None = None,
     endpoint: str = DEFAULT_OMNIROUTE_ENDPOINT,
     user_provided_endpoint: bool = False,
+    local_endpoint: str | None = None,
+    discovered_models: list[str] | tuple[str, ...] | set[str] | None = None,
     state_path: Path | None = None,
     repo_root: Path | None = None,
     checkpoint_path: str | None = None,
@@ -1305,10 +1415,11 @@ def record_consent_decision(
         raise ValueError("task_id must be a non-empty string.")
     tid = task_id.strip()
 
-    if user_provided_endpoint:
-        validated = _validate_custom_local_endpoint(endpoint, user_provided=True)
-    else:
-        validated = validate_omniroute_endpoint(endpoint)
+    validated = (
+        _validate_custom_local_endpoint(endpoint, user_provided=True)
+        if user_provided_endpoint
+        else validate_omniroute_endpoint(endpoint)
+    )
     norm_decision = decision.strip()
     if norm_decision == "decline":
         norm_decision = "decline_preserve_privacy"
@@ -1331,18 +1442,20 @@ def record_consent_decision(
             "recorded_at": timestamp,
         }
     elif norm_decision == "approve_local_only":
-        chosen_model = (selected_model or DEFAULT_LOCAL_MODELS[0]).strip()
-        if not _is_local_model_id(chosen_model):
-            raise ValueError(
-                f"approve_local_only requires a local model prefix (ollama/, lmstudio/, local/); got '{chosen_model}'."
-            )
+        chosen_model, target_endpoint = _resolve_local_consent_target(
+            selected_model,
+            validated=validated,
+            local_endpoint=local_endpoint,
+            user_provided_endpoint=user_provided_endpoint,
+            discovered_models=discovered_models,
+        )
         receipt = {
             "task_id": tid,
             "decision": norm_decision,
             "scope": "current-task",
             "privacy_tier": "local_only",
             "selected_model": chosen_model,
-            "endpoint": validated["endpoint"],
+            "endpoint": target_endpoint,
             "reroute_allowed": True,
             "external_tokens_sent": 0,
             "checkpoint_saved": False,

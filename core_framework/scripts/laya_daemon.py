@@ -550,17 +550,39 @@ def _serve_forever_cli(host: str, port: int, config: dict[str, object]) -> int:
     return 0
 
 
+def _resolve_cli_target(host: str, port: int, server_url: str) -> tuple[str, str, int] | None:
+    raw_url = server_url.strip()
+    if not raw_url:
+        return (f"http://{host}:{port}", host, int(port))
+    parsed = urllib.parse.urlparse(raw_url)
+    scheme = (parsed.scheme or "").lower()
+    parsed_host = (parsed.hostname or "").strip().lower()
+    try:
+        parsed_port = parsed.port
+    except ValueError:
+        return None
+    if scheme not in ("http", "https") or parsed_host not in ("127.0.0.1", "localhost"):
+        return None
+    resolved_port = int(parsed_port or DEFAULT_LAYA_PORT)
+    return (f"{scheme}://{parsed_host}:{resolved_port}", DEFAULT_LAYA_HOST, resolved_port)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Antigravity Laya System 1 HTTP Daemon")
     parser.add_argument("--host", default=DEFAULT_LAYA_HOST, help="Loopback bind address (127.0.0.1)")
     parser.add_argument("--port", type=int, default=DEFAULT_LAYA_PORT, help="Loopback TCP port (default 8766)")
+    parser.add_argument("--server-url", default="", help="Full loopback URL (overrides --host/--port)")
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto", help="Device selection override")
     parser.add_argument("--ensure-running", action="store_true", help="Ensure detached daemon is running on loopback")
     parser.add_argument("--wait-ready", type=float, default=0.0, help="Wait up to N seconds for daemon readiness")
     parser.add_argument("--shutdown", action="store_true", help="Send POST /shutdown to active daemon")
     args = parser.parse_args(argv)
 
-    url = f"http://{args.host}:{args.port}"
+    target = _resolve_cli_target(args.host, args.port, args.server_url)
+    if target is None:
+        print(json.dumps({"error": "non_loopback_url_rejected", "server_url": args.server_url}))
+        return 1
+    url, host, port = target
     if args.shutdown:
         req = urllib.request.Request(f"{url}/shutdown", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
         try:
@@ -581,7 +603,7 @@ def main(argv: list[str] | None = None) -> int:
         cfg["prefer_gpu"] = False
     elif args.device == "cuda":
         cfg["prefer_gpu"] = True
-    return _serve_forever_cli(args.host, args.port, cfg)
+    return _serve_forever_cli(host, port, cfg)
 
 
 if __name__ == "__main__":

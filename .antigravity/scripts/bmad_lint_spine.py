@@ -54,14 +54,15 @@ FROZEN_BLOCK_RE = re.compile(
 
 def split_frontmatter(text: str) -> tuple[str, str, int]:
     """Return (frontmatter, body, body_line_offset)."""
-    lines = text.split("\n")
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
     if lines and lines[0] == "---":
         for i in range(1, len(lines)):
             if lines[i] == "---":
                 fm = "\n".join(lines[1:i])
                 body = "\n".join(lines[i + 1 :])
                 return fm, body, i + 1
-    return "", text, 0
+    return "", normalized, 0
 
 
 def parse_frontmatter_dict(frontmatter: str) -> dict[str, str]:

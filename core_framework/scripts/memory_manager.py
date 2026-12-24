@@ -1515,6 +1515,7 @@ def _is_token_economizer_enabled(project_path: Path | str | None = None) -> bool
         cfg_candidates.append(Path(project_path).expanduser().resolve() / ".antigravity" / "decision_config.json")
     cfg_candidates.extend([
         Path.cwd() / ".antigravity" / "decision_config.json",
+        Path.home() / ".gemini" / ".antigravity" / "decision_config.json",
         Path.home() / ".gemini" / "decision_config.json",
     ])
     for cp in cfg_candidates:
@@ -1522,7 +1523,10 @@ def _is_token_economizer_enabled(project_path: Path | str | None = None) -> bool
             try:
                 parsed = json.loads(cp.read_text(encoding="utf-8", errors="replace"))
                 if isinstance(parsed, dict) and "token_economizer_enabled" in parsed:
-                    return bool(parsed["token_economizer_enabled"])
+                    cfg_val = parsed["token_economizer_enabled"]
+                    if isinstance(cfg_val, str):
+                        return cfg_val.strip().lower() not in ("0", "false", "no", "off")
+                    return bool(cfg_val)
             except Exception:
                 pass
     return True

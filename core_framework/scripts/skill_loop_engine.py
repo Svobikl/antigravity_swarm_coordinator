@@ -1470,6 +1470,8 @@ class SkillEvolutionStore:
         if op == "SPLIT":
             return self._apply_split(reg, skill_id, payload)
         if op == "DEPRECATE":
+            if skill_id not in reg:
+                return "DEPRECATE", skill_id, [], None
             reg[skill_id]["status"] = "deprecated"
             reg[skill_id]["deprecation_reason"] = str(payload.get("deprecation_reason") or "deprecated")
             return "DEPRECATE", skill_id, [], None
@@ -1481,14 +1483,17 @@ class SkillEvolutionStore:
     def _apply_transform_op(
         self, reg: dict[str, dict[str, Any]], op: str, skill_id: str, payload: dict[str, Any]
     ) -> tuple[str, str, list[str], str | None]:
+        if op == "MERGE":
+            reg[skill_id] = _op_merge(reg, skill_id, payload)
+            return op, skill_id, [skill_id], None
+        if skill_id not in reg:
+            return op, skill_id, [], None
         if op == "ADD":
             reg[skill_id] = _op_add(reg[skill_id], payload)
         elif op == "REPLACE":
             reg[skill_id] = _op_replace(reg[skill_id], payload)
         elif op == "COMPRESS":
             reg[skill_id] = _op_compress(reg[skill_id])
-        else:
-            reg[skill_id] = _op_merge(reg, skill_id, payload)
         return op, skill_id, [skill_id], None
 
     def _apply_split(
@@ -2275,8 +2280,8 @@ def _benchmark_deltas(
     b_tok, a_tok = train_res["before_mean_effective_tokens"], train_res["after_mean_effective_tokens"]
     b_hdr, a_hdr = train_res["static_skill_header_tokens"], train_res["selective_skill_header_tokens"]
     return {
-        "effective_token_reduction_pct": round(((b_tok - a_tok) / b_tok) * 100.0, 2),
-        "skill_header_token_reduction_pct": round(((b_hdr - a_hdr) / b_hdr) * 100.0, 2),
+        "effective_token_reduction_pct": round(((b_tok - a_tok) / b_tok) * 100.0, 2) if b_tok > 0 else 0.0,
+        "skill_header_token_reduction_pct": round(((b_hdr - a_hdr) / b_hdr) * 100.0, 2) if b_hdr > 0 else 0.0,
         "false_positive_reduction_pp": round((neg_res["before_false_positive_rate"] - neg_res["after_false_positive_rate"]) * 100.0, 2),
         "heldout_accuracy_delta_pp": round((domain_res["after_accuracy"] - domain_res["before_accuracy"]) * 100.0, 2),
         "negative_non_trigger_gain_pp": round((neg_res["after_pass_rate"] - neg_res["before_pass_rate"]) * 100.0, 2),

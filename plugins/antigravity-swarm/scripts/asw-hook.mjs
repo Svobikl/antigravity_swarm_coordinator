@@ -294,7 +294,7 @@ function querySessionStartLocalHelium(repoDir) {
     if (res.status === 0 && res.stdout) {
       const parsed = JSON.parse(res.stdout);
       if (parsed?.enabled === false || parsed?.status === "disabled") return "";
-      return buildLocalHeliumDirective(parsed?.helium_backend);
+      return buildLocalHeliumDirective(parsed?.helium_backend, repoDir);
     }
   } catch {
     return "";
@@ -406,6 +406,7 @@ function detectCommand(stripped) {
   if (START_WORK_RE.test(stripped)) return "START_WORK";
   if (CLEANUP_RE.test(stripped)) return "CLEANUP";
   if (REVIEW_RE.test(stripped)) return "REVIEW";
+  if (TEST_GUI_RE.test(stripped)) return "TEST_GUI";
   if (XHIGH_RE.test(stripped)) return "XHIGH";
   if (EXPLICIT_LOOP_RE.test(stripped)) return "LOOP";
   if (GENERIC_ASW_RE.test(stripped)) return "ASW";

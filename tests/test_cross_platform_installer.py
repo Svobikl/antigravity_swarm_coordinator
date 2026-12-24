@@ -468,7 +468,8 @@ class TestCrossPlatformInstallerAndMacOSRuntime(unittest.TestCase):
             self.assertIn("create_app", daemon_text)
             self.assertIn('"/predict"', daemon_text)
             self.assertIn("router.predict", daemon_text)
-            self.assertIn("8765", daemon_text)
+            self.assertIn("8766", daemon_text)
+            self.assertIn("antigravity-laya-daemon", daemon_text)
 
             sitecust = site_pkgs / "sitecustomize.py"
             self.assertTrue(sitecust.is_file(), f"Missing {sitecust}")
@@ -513,7 +514,7 @@ class TestCrossPlatformInstallerAndMacOSRuntime(unittest.TestCase):
             self.assertTrue(summary["laya_sdk_installed"])
             home_cfg = json.loads((fake_home / ".gemini" / "decision_config.json").read_text(encoding="utf-8"))
             self.assertTrue(home_cfg.get("use_daemon"))
-            self.assertEqual(home_cfg.get("server_url"), "http://127.0.0.1:8765")
+            self.assertEqual(home_cfg.get("server_url"), "http://127.0.0.1:8766")
             self.assertEqual(repo_cfg.read_bytes(), repo_cfg_before, "run_install must never mutate repo decision_config.json")
 
             # Negative test: disable_decision_model=True skips Laya install and disables config

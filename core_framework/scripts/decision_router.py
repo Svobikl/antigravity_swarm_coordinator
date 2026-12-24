@@ -2827,6 +2827,7 @@ class DecisionRouter:
                 base_decision["laya_routing"] = raw.get("routing")
                 override_threshold = 0.96 if base_decision["choice"] in ("mode_0", "mode_4") else 0.70
                 if conf >= override_threshold:
+                    prev_choice = base_decision.get("choice")
                     base_decision["choice"] = choice
                     base_decision["execution_mode"] = choice
                     base_decision["recommended_mode"] = choice
@@ -2839,6 +2840,15 @@ class DecisionRouter:
                                 for s in base_decision["selected_skills"]
                                 if s not in ("implementation-developer", "validator-build-test-agent", "rea-reference-recon")
                             ]
+                    elif prev_choice == "mode_1" or base_decision.get("recommended_command") == "asw-consultation":
+                        _laya_non_consult_cmds = {
+                            "mode_3": "asw-plan",
+                            "mode_5": "asw-plan",
+                            "mode_4": "asw-debug",
+                            "mode_0": "asw-loop",
+                            "mode_2": "asw-loop",
+                        }
+                        base_decision["recommended_command"] = _laya_non_consult_cmds.get(choice, "asw-loop")
                     base_decision["recommended_tier"] = (
                         "carbon_plan_research"
                         if choice in ("mode_1", "mode_3", "mode_5")

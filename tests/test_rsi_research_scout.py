@@ -201,6 +201,7 @@ def test_M5_biweekly_cadence_gate_skips_when_not_due(tmp_path: Path) -> None:
 
 
 def test_hook_surfaces_pending_rsi_proposal_in_session(tmp_path: Path) -> None:
+    import os
     import subprocess
 
     plans_dir = tmp_path / ".asw" / "plans"
@@ -215,11 +216,17 @@ def test_hook_surfaces_pending_rsi_proposal_in_session(tmp_path: Path) -> None:
         "invocationNum": 1,
         "prompt": "ahoj, zkontroluj projekt",
     }
+    isolated_home = tmp_path / "isolated_home"
+    isolated_home.mkdir(parents=True, exist_ok=True)
+    hook_env = dict(os.environ)
+    hook_env["HOME"] = str(isolated_home)
+    hook_env["USERPROFILE"] = str(isolated_home)
     res = subprocess.run(
         ["node", str(hook_path)],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
+        env=hook_env,
         timeout=10,
         check=True,
     )

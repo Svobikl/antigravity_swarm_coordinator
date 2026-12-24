@@ -216,9 +216,16 @@ function windowRemainingPercent(windowObj) {
 function extractQuotaSnapshot(payload) {
   if (!payload || typeof payload !== "object") return null;
   const rows = modelQuotaRows(payload);
-  const activeRaw = String(
+  const normModel = (val) =>
+    String(val ?? "")
+      .trim()
+      .toLowerCase()
+      .replace(/[_-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const activeRaw = normModel(
     payload?.model?.display_name ?? payload?.model?.displayName ?? payload?.model?.id ?? ""
-  ).trim().toLowerCase();
+  );
 
   const modelSummaries = [];
   let matchedMin = Number.POSITIVE_INFINITY;
@@ -231,7 +238,7 @@ function extractQuotaSnapshot(payload) {
     if (!Number.isFinite(rem)) continue;
     const clamped = Math.max(0, Math.min(100, rem));
     const rowLabelRaw = String(row.model ?? row.display_name ?? row.displayName ?? row.name ?? row.id ?? "").trim();
-    const rowLabelLow = rowLabelRaw.toLowerCase();
+    const rowLabelLow = normModel(rowLabelRaw);
     const rowReset = Number(row.refreshes_in_seconds ?? row.refreshesInSeconds ?? row.reset_in_seconds ?? row.resetSeconds);
     if ((!Number.isFinite(resetSec) || resetSec <= 0) && Number.isFinite(rowReset) && rowReset > 0) {
       resetSec = rowReset;

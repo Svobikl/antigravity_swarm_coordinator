@@ -37,7 +37,7 @@ def main() -> int:
     else:
         reports = list(p_dir.glob("*.md"))
         rep_dir = REPO_ROOT / ".agent-workspace/reports"
-        if rep_dir.exists():
+        if p_dir.is_relative_to(REPO_ROOT) and rep_dir.exists():
             reports.extend(rep_dir.glob("*.md"))
 
     print(f"Scanning {len(reports)} markdown report files...\n")

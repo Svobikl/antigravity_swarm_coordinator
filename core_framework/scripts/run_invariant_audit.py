@@ -5,6 +5,7 @@ Usage:
     python .antigravity/scripts/run_invariant_audit.py [--program-dir docs/agentic/mode5]
 """
 import argparse
+import json
 from pathlib import Path
 import sys
 
@@ -25,12 +26,15 @@ def main() -> int:
     args = parser.parse_args()
 
     p_dir = Path(args.program_dir).resolve()
-    mgr = InvariantManager(p_dir)
-    if not mgr.invariants_path.exists():
-        print(f"Error: {mgr.invariants_path} does not exist.")
+    try:
+        mgr = InvariantManager(p_dir)
+        if not mgr.invariants_path.exists():
+            print(f"Error: {mgr.invariants_path} does not exist.")
+            return 1
+        invs = mgr.load_invariants()
+    except (json.JSONDecodeError, ValueError, OSError) as exc:
+        print(f"Error loading invariants from {p_dir}: {exc}")
         return 1
-
-    invs = mgr.load_invariants()
     print("=" * 60)
     print(f"INVARIANT AUDIT: {invs.program_id} (V4.1 Semantic Integrity)")
     print("=" * 60)
@@ -43,13 +47,15 @@ def main() -> int:
     for cat, items in invs.invariants.items():
         print(f"\n[{cat.upper()}]")
         for k, inv_def in items.items():
-            eff_val, active_ov = mgr.get_effective_value(f"{cat}.{k}")
+            inv_id = f"{cat}.{k}"
+            eff_val, active_ov = mgr.get_effective_value(inv_id)
             ov_str = f" (OVERRIDE: {active_ov.override_id})" if active_ov else ""
             lock_str = " [USER_LOCKED]" if inv_def.user_locked else ""
             print(f"  - {k:<36}: {eff_val}{ov_str}{lock_str}")
 
-            if active_ov and inv_def.user_locked and not active_ov.user_approved:
-                print(f"    [FAIL] User-locked invariant was overridden without human approval!")
+            matching_ovs = [ov for ov in mgr.overrides if ov.invariant_id == inv_id]
+            if inv_def.user_locked and any(not ov.user_approved for ov in matching_ovs):
+                print("    [FAIL] User-locked invariant was overridden without human approval!")
                 has_error = True
 
     if has_error:

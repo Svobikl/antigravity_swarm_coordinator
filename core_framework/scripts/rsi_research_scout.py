@@ -523,12 +523,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--query", default=DEFAULT_ARXIV_QUERY)
     parser.add_argument("--offline-fixture", type=Path, default=None)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--repo", type=Path, default=None, help="Target repository root.")
     parser.add_argument("--install-schedule", action="store_true", help="Print OS 14-day schedule command.")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
     if args.install_schedule:
-        out = build_schedule_command(interval_days=args.interval_days)
+        if args.repo is not None:
+            repo_root = args.repo.expanduser().resolve()
+        elif (_REPO_ROOT / ".antigravity" / "scripts" / "rsi_research_scout.py").exists():
+            repo_root = _REPO_ROOT
+        else:
+            repo_root = Path.cwd().resolve()
+        out = build_schedule_command(repo_root=repo_root, interval_days=args.interval_days)
     elif args.run or args.run_if_due:
         out = run_scout(
             query=args.query,
