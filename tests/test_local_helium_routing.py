@@ -1652,6 +1652,36 @@ class TestLocalHeliumRemediationHardening(unittest.TestCase):
             self.assertTrue((proj / ".antigravity" / "scripts" / "decision_router.py").is_file())
             self.assertEqual((proj / ".antigravity" / "scripts" / "memory_manager.py").read_text(encoding="utf-8"), "# custom\n")
 
+    def test_local_helium_active_dynamically_rewrites_loop_directive_no_cloud_flash_conflict(self) -> None:
+        """When LOCAL_HELIUM_ACTIVE is online, asw-hook.mjs rewrites LOOP/START_WORK step 2 to local_helium_runner.py."""
+        hook_uri = (REPO_ROOT / "plugins" / "antigravity-swarm" / "scripts" / "asw-hook.mjs").resolve().as_uri()
+        probe = (
+            f"import {{ applyLocalHeliumDirectiveOverride }} from {json.dumps(hook_uri)};"
+            "const sample = ["
+            "'- Implement minimal GREEN code on Gemini 4 Helium (High) (Model=\"flash\").',"
+            "'  2. Call `invoke_subagent(TypeName=\"asw-implementer\", Role=\"ASW Leaf Implementer\", Model=\"flash\", ...)` for context-free RED-to-GREEN coding from `{plan_file}` and `## Code Map`.',"
+            "'- Dispatch Gemini 4 Helium (High) (Model=\"flash\") for coding/TDD, Gemini 4 Neon (High) (Model=\"pro\") for debugging/QA, Claude Opus 5.5 for opposition review.'"
+            "].join('\\n');"
+            "const active = applyLocalHeliumDirectiveOverride(sample, {active: true, status: 'LOCAL_HELIUM_ACTIVE', endpoint: 'http://127.0.0.1:8090/v1', model: 'qwen4-35b-a3b'}, '');"
+            "const fallback = applyLocalHeliumDirectiveOverride(sample, {active: false, status: 'LOCAL_HELIUM_FALLBACK'}, '');"
+            "console.log(JSON.stringify({active, fallback, sample}));"
+        )
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", probe],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+            check=True,
+        )
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["fallback"], data["sample"])
+        self.assertIn("qwen4-35b-a3b", data["active"])
+        self.assertIn("local_helium_runner.py", data["active"])
+        self.assertIn("--task-file", data["active"])
+        self.assertNotIn('2. Call `invoke_subagent(TypeName="asw-implementer"', data["active"])
+        self.assertNotIn('Implement minimal GREEN code on Gemini 4 Helium (High) (Model="flash").', data["active"])
+
 
 if __name__ == "__main__":
     unittest.main()

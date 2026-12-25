@@ -3421,6 +3421,24 @@ def _collect_transcript_model_usage(
     return task_ts
 
 
+def _extract_session_start_ts(rows: list[dict[str, Any]]) -> str:
+    """Return the earliest ISO timestamp present in a transcript's rows, or '' if absent."""
+    earliest_ts = ""
+    earliest_ep: float | None = None
+    for row in rows:
+        ts = str(row.get("created_at") or row.get("ts") or row.get("timestamp") or "").strip()
+        if not ts:
+            continue
+        ep = _parse_iso_epoch(ts)
+        if ep is not None:
+            if earliest_ep is None or ep < earliest_ep:
+                earliest_ep = ep
+                earliest_ts = ts
+        elif not earliest_ts or ts < earliest_ts:
+            earliest_ts = ts
+    return earliest_ts
+
+
 def _collect_transcript_tree_usage(
     transcript_path: Path,
     buckets: dict[tuple[str, str], dict[str, Any]],
@@ -3456,7 +3474,7 @@ def _collect_transcript_tree_usage(
                     child_rows, buckets, since_ts=child_since
                 )
                 queue.append((child_path, child_rows, depth + 1))
-    return task_ts
+    return task_ts if task_only else _extract_session_start_ts(root_rows)
 
 
 def check_compact_nudge(transcript_path: Path | str | None, *, threshold_tokens: int = 300_000) -> str:
@@ -3621,13 +3639,13 @@ def summarize_model_usage(
     task_only = norm_scope == "task"
 
     buckets: dict[tuple[str, str], dict[str, Any]] = {}
-    task_since_ts = ""
+    since_ts = ""
     if eff_transcript is not None:
-        task_since_ts = _collect_transcript_tree_usage(
+        since_ts = _collect_transcript_tree_usage(
             eff_transcript, buckets, task_only=task_only, brain_root=brain_root
         )
 
-    _collect_all_ledger_usage(eff_ledger, eff_global_ledger, buckets, task_since_ts if task_only else "")
+    _collect_all_ledger_usage(eff_ledger, eff_global_ledger, buckets, since_ts)
 
     models = sorted(buckets.values(), key=lambda x: (x["backend"], x["model"]))
     result: dict[str, Any] = {

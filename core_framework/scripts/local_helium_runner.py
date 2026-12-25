@@ -552,6 +552,18 @@ def _compute_usage_counts(
     return max(0, prompt_chars // 4), max(0, output_chars // 4), False
 
 
+def _extract_cached_tokens(usage: dict[str, Any] | None) -> int:
+    if not isinstance(usage, dict):
+        return 0
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict) and details.get("cached_tokens") is not None:
+        return max(0, int(details.get("cached_tokens") or 0))
+    for key in ("cache_read_input_tokens", "cached_tokens"):
+        if usage.get(key) is not None:
+            return max(0, int(usage.get(key) or 0))
+    return 0
+
+
 def record_token_usage(
     *,
     model: str,
@@ -572,6 +584,7 @@ def record_token_usage(
     dest = ledger_path or (Path(env_ledger) if env_ledger else default_dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     inp, out, has_exact = _compute_usage_counts(usage, prompt_chars, output_chars)
+    cached = _extract_cached_tokens(usage)
     entry = {
         "call_id": uuid.uuid4().hex,
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -579,6 +592,7 @@ def record_token_usage(
         "model": str(model or "local"),
         "endpoint": str(endpoint or ""),
         "input_tokens": inp,
+        "cache_read_input_tokens": cached,
         "output_tokens": out,
         "exact": bool(has_exact),
     }

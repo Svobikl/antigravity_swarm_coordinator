@@ -1204,4 +1204,71 @@ def test_m5_completion_telemetry_directives_rules_and_skills() -> None:
             assert "Markdown" in txt, f"{path} missing Markdown token table requirement"
 
 
+def test_session_scope_excludes_stale_local_ledger_rows_and_tracks_cached_tokens(tmp_path: Path) -> None:
+    """Session scope must filter out stale pre-session local ledger rows and preserve cached_tokens."""
+    te_mod = _load_script_module("core_te_session_scope", REPO_ROOT / "core_framework" / "scripts" / "token_economizer.py")
+    lhr_mod = _load_script_module("core_lhr_cached", REPO_ROOT / "core_framework" / "scripts" / "local_helium_runner.py")
+
+    tx = tmp_path / "transcript.jsonl"
+    tx.write_text(
+        "\n".join(
+            [
+                json.dumps({"step_index": 0, "type": "USER_INPUT", "created_at": "2026-12-24T10:00:00Z", "content": "start"}),
+                json.dumps(
+                    {
+                        "step_index": 1,
+                        "type": "PLANNER_RESPONSE",
+                        "created_at": "2026-12-24T10:00:05Z",
+                        "model": "gemini-4-neon-medium",
+                        "input_tokens": 500,
+                        "cache_read_tokens": 200,
+                        "output_tokens": 50,
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    ledger = tmp_path / "token_usage_ledger.jsonl"
+    stale_row = {
+        "call_id": "stale-1",
+        "ts": "2026-12-17T07:58:00Z",
+        "backend": "local",
+        "model": "qwen3.8-27b",
+        "endpoint": "http://127.0.0.1:8090/v1",
+        "input_tokens": 28,
+        "output_tokens": 2,
+        "exact": True,
+    }
+    ledger.write_text(json.dumps(stale_row) + "\n", encoding="utf-8")
+
+    # Record a live in-session local call with prompt_tokens_details.cached_tokens
+    lhr_mod.record_token_usage(
+        model="qwen4-35b-a3b",
+        endpoint="http://127.0.0.1:8090/v1",
+        usage={
+            "prompt_tokens": 120,
+            "completion_tokens": 45,
+            "prompt_tokens_details": {"cached_tokens": 80},
+        },
+        ledger_path=ledger,
+    )
+
+    rep = te_mod.summarize_model_usage(
+        transcript_path=tx,
+        ledger_path=ledger,
+        global_ledger_path=ledger,
+        scope="both",
+    )
+    session_models = {m["model"]: m for m in rep["models"]}
+    assert "qwen3.8-27b" not in session_models, "Stale pre-session local row leaked into session table!"
+    assert "qwen4-35b-a3b" in session_models
+    assert session_models["qwen4-35b-a3b"]["input_tokens"] == 120
+    assert session_models["qwen4-35b-a3b"]["cache_read_input_tokens"] == 80
+    assert session_models["qwen4-35b-a3b"]["output_tokens"] == 45
+
+
+
 

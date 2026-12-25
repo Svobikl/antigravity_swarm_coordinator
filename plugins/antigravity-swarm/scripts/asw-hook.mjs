@@ -247,6 +247,38 @@ function resolveLocalHeliumRunnerCmd(repoDir) {
   return ".antigravity/scripts/local_helium_runner.py";
 }
 
+export function applyLocalHeliumDirectiveOverride(baseDirective, hb, repoDir = "") {
+  if (!baseDirective || !hb || typeof hb !== "object") return baseDirective;
+  const status = String(hb.status ?? "").trim();
+  if (!(hb.active === true && status === "LOCAL_HELIUM_ACTIVE")) return baseDirective;
+  const sanitizeToken = (val) =>
+    String(val ?? "")
+      .replace(/[\x00-\x1f\x7f`$;&|'"\\\s]+/g, "")
+      .trim();
+  const ep = sanitizeToken(hb.endpoint);
+  const model = sanitizeToken(hb.model);
+  if (!ep || !model) return baseDirective;
+  const runnerCmd = resolveLocalHeliumRunnerCmd(repoDir);
+  const localCmd = `\`python ${runnerCmd} --endpoint "${ep}" --model "${model}" --task-file <prompt_file> --context-files <paths> --json\``;
+  return String(baseDirective)
+    .replace(
+      /- Implement minimal GREEN code on Gemini 4 Helium \(High\) \(Model="flash"\)\./,
+      `- Implement minimal GREEN code FIRST on local \`${model}\` via ${localCmd} (fallback to \`Model="flash"\` only on \`FALLBACK_TO_HELIUM\`).`
+    )
+    .replace(
+      /2\. Call `invoke_subagent\(TypeName="asw-implementer", Role="ASW Leaf Implementer", Model="flash", \.\.\.\)` for context-free RED-to-GREEN coding from `\{plan_file\}` and `## Code Map`\./,
+      `2. Run local \`${model}\` FIRST via ${localCmd} for context-free RED-to-GREEN coding from \`{plan_file}\` and \`## Code Map\` (fallback to \`invoke_subagent(TypeName="asw-implementer", Model="flash")\` only on \`FALLBACK_TO_HELIUM\`).`
+    )
+    .replace(
+      /- Dispatch Gemini 4 Helium \(High\) \(Model="flash"\) for coding\/TDD, Gemini 4 Neon \(High\) \(Model="pro"\) for debugging\/QA, Claude Opus 5\.5 for opposition review\./,
+      `- Dispatch local \`${model}\` via ${localCmd} FIRST for coding/TDD (fallback to \`Model="flash"\` on \`FALLBACK_TO_HELIUM\`), Gemini 4 Neon (High) (\`Model="pro"\`) for debugging/QA, Claude Opus 5.5 for opposition review.`
+    )
+    .replace(
+      /- Dispatch Gemini 4 Helium \(High\) \(`Model="flash"`\) for leaf coding, TDD, and routine tasks\./,
+      `- Dispatch local \`${model}\` via ${localCmd} FIRST for leaf coding, TDD, and routine tasks (fallback to \`Model="flash"\` on \`FALLBACK_TO_HELIUM\`).`
+    );
+}
+
 export function buildLocalHeliumDirective(hb, repoDir = "") {
   if (!hb || typeof hb !== "object") return "";
   const status = String(hb.status ?? "").trim();
@@ -262,8 +294,8 @@ export function buildLocalHeliumDirective(hb, repoDir = "") {
     const runnerCmd = resolveLocalHeliumRunnerCmd(repoDir);
     return [
       `LOCAL_HELIUM_ACTIVE (endpoint=${ep} | model=${model}):`,
-      `- Run Helium tasks via \`python ${runnerCmd} --endpoint "${ep}" --model "${model}" --task "<prompt>" --json\`.`,
-      `- On \`FALLBACK_TO_HELIUM\`, immediately retry via \`invoke_subagent(..., Model="flash")\`.`,
+      `- LOCAL-FIRST OVERRIDE (takes precedence over cloud Model="flash" for Helium-tier analysis, scouting, drafting, summarization & code-gen): run \`python ${runnerCmd} --endpoint "${ep}" --model "${model}" --task "<prompt>" --json\` (add \`--context-files <paths>\` when inspecting files).`,
+      `- On \`FALLBACK_TO_HELIUM\` (or when multi-tool file-edit orchestration is required), retry via \`invoke_subagent(..., Model="flash")\`.`,
     ].join("\n");
   }
   if (status === "LOCAL_HELIUM_FALLBACK" || hb.active === false) {
@@ -792,16 +824,20 @@ export function directiveFor(prompt, payload = {}, repoDir = "") {
     (isClarifyEligibleCmd || autoRouterOptIn);
 
   const effortBlock = buildEffortRoutingDirective(route, { isXhigh: hasXhigh });
-  const localHeliumBlock =
-    base &&
-    route &&
+  const localHeliumActive =
+    Boolean(base) &&
+    Boolean(route) &&
     route.enabled !== false &&
-    isLocalHeliumAutoEnabled(repoDir)
-      ? buildLocalHeliumDirective(route.helium_backend, repoDir)
-      : "";
+    isLocalHeliumAutoEnabled(repoDir);
+  const effectiveBase = localHeliumActive
+    ? applyLocalHeliumDirectiveOverride(base, route.helium_backend, repoDir)
+    : base;
+  const localHeliumBlock = localHeliumActive
+    ? buildLocalHeliumDirective(route.helium_backend, repoDir)
+    : "";
 
   const sections = [];
-  if (base) sections.push(base);
+  if (effectiveBase) sections.push(effectiveBase);
   if (effortBlock && sections.length > 0) sections.push(effortBlock);
   if (localHeliumBlock && sections.length > 0) sections.push(localHeliumBlock);
   if (wantsClarifyGate) sections.push(buildClarifyGateDirective(route));
