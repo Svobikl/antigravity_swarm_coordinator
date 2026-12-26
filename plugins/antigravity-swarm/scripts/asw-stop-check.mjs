@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -29,6 +30,10 @@ const SKIP_COMPLETED_TELEMETRY_STATUSES = new Set([
   "ready-for-dev",
 ]);
 const TERMINAL_STATE_STATUS_RE = /^(?:orchestration\s+complete|complete(?:d)?|done|cancell?ed|failed|aborted|stopped|expired)$/i;
+const USER_WAITING_RE =
+  /\?(?:["'`*_)\]]+)?\s*$|ask_question|chceš|mám pokračovat|\bwould you like\b|\bshould i\b|\bplease confirm\b|\bapprove\b|\bORCHESTRATION COMPLETE\b/i;
+const PREMATURE_PROMISE_RE =
+  /(?:^|[\r\n.!?:]\s*|,\s+)(?:spouštím|nyní\s+(?:opravím|implementuji|spustím|provedu|ověřím)|teď\s+(?:spustím|opravím|implementuji|provedu|ověřím)|čekám na dokončení|running tests\b|now i(?:'ll| will)\b|next i(?:'ll| will)\b|proceeding to\b)/i;
 const QUOTA_EXHAUSTION_ERROR_RE =
   /\b(?:http(?:\/[0-9.]+)?\s+)?429(?:\s+too\s+many\s+requests)?\b|\btoo\s+many\s+requests\b|\bresource_exhausted\b|\binsufficient_quota\b|\bquota_exhausted\b|\byour\s+quota\s+has\s+reached\b|\bindividual\s+quota\s+reached\b|\bsubscription_limit_reached\b/i;
 
@@ -463,6 +468,198 @@ function findCompletedPlanMissingTelemetry(cwd, payload) {
   return null;
 }
 
+function isWatchdogEnabled() {
+  const envVal = String(process.env.ASW_WATCHDOG_ENABLED ?? "").trim().toLowerCase();
+  return !(envVal === "0" || envVal === "false" || envVal === "no" || envVal === "off");
+}
+
+function readLastPlannerResponseText(transcriptPath) {
+  if (typeof transcriptPath !== "string" || !transcriptPath.trim() || !existsSync(transcriptPath)) {
+    return "";
+  }
+  try {
+    const rows = readFileSync(transcriptPath, "utf8")
+      .split(/\r?\n/)
+      .map(parseTranscriptLine)
+      .filter(Boolean);
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      if (String(rows[i].type ?? "").toUpperCase() !== "PLANNER_RESPONSE") continue;
+      const body = rows[i].content ?? rows[i].text ?? "";
+      return typeof body === "string" ? body : JSON.stringify(body);
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function isUserWaitingText(text) {
+  const trimmed = String(text ?? "").trim();
+  return Boolean(trimmed && USER_WAITING_RE.test(trimmed));
+}
+
+function isPrematurePromiseText(text) {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed || isUserWaitingText(trimmed)) return false;
+  return PREMATURE_PROMISE_RE.test(trimmed.slice(-400));
+}
+
+function sliceHash(text) {
+  return createHash("sha256").update(String(text ?? "").slice(-500)).digest("hex").slice(0, 16);
+}
+
+function readWatchdogGuardRecord(guardPath, nowMs) {
+  if (!existsSync(guardPath)) return { signature: "", count: 0, ts: nowMs };
+  try {
+    const st = statSync(guardPath);
+    const parsed = JSON.parse(readFileSync(guardPath, "utf8"));
+    const ts = Number.isFinite(Number(parsed?.ts)) ? Number(parsed.ts) : st.mtimeMs;
+    if (nowMs - ts > ACTIVE_PLAN_WINDOW_MS) {
+      return { signature: "", count: 0, ts: nowMs };
+    }
+    return {
+      signature: String(parsed?.signature ?? ""),
+      count: Number.isFinite(Number(parsed?.count)) ? Number(parsed.count) : 0,
+      ts,
+    };
+  } catch {
+    return { signature: "", count: 0, ts: nowMs };
+  }
+}
+
+function claimWatchdogStopGuard(cwd, signature, nowMs = Date.now(), maxContinues = 2) {
+  if (maxContinues <= 0) return false;
+  const stateDir = join(cwd, ".asw", "state");
+  const guardPath = join(stateDir, ".watchdog-stop-guard.json");
+  const prev = readWatchdogGuardRecord(guardPath, nowMs);
+  let nextCount = 1;
+  if (prev.signature === signature) {
+    if (prev.count >= maxContinues) return false;
+    nextCount = prev.count + 1;
+  }
+  const nextGuard = { signature, count: nextCount, ts: nowMs };
+  const tmpPath = `${guardPath}.${process.pid}.${nowMs}.tmp`;
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(tmpPath, `${JSON.stringify(nextGuard, null, 2)}\n`, "utf8");
+    renameSync(tmpPath, guardPath);
+    return true;
+  } catch {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // fail-open
+    }
+    return false;
+  }
+}
+
+function resolveWatchdogScript(repoDir) {
+  const candidates = [
+    join(__dirname, "watchdog_check.py"),
+    repoDir ? join(repoDir, ".antigravity", "scripts", "watchdog_check.py") : "",
+    repoDir ? join(repoDir, "core_framework", "scripts", "watchdog_check.py") : "",
+    join(__dirname, "..", "..", "..", "core_framework", "scripts", "watchdog_check.py"),
+    join(__dirname, "..", "..", "..", ".antigravity", "scripts", "watchdog_check.py"),
+    join(process.cwd(), ".antigravity", "scripts", "watchdog_check.py"),
+    join(process.cwd(), "core_framework", "scripts", "watchdog_check.py"),
+    join(homedir(), ".gemini", "scripts", "watchdog_check.py"),
+    join(homedir(), ".gemini", ".antigravity", "scripts", "watchdog_check.py"),
+  ].filter(Boolean);
+  return pickFreshestCandidate(candidates);
+}
+
+function runWatchdogCheck(cwd) {
+  const scriptPath = resolveWatchdogScript(cwd);
+  if (!scriptPath) return null;
+  try {
+    const res = spawnSync(
+      process.platform === "win32" ? "python" : "python3",
+      [scriptPath, "--check", "--repo", cwd, "--json"],
+      { timeout: 2000, encoding: "utf8" }
+    );
+    if (res.error || res.status !== 0 || !res.stdout) return null;
+    const parsed = JSON.parse(res.stdout);
+    const rawTargets = Array.isArray(parsed)
+      ? parsed
+      : parsed?.targets ?? parsed?.subagents ?? parsed?.results ?? [];
+    return Array.isArray(rawTargets) ? rawTargets : null;
+  } catch {
+    return null;
+  }
+}
+
+function readFreshActiveWave(cwd, nowMs) {
+  const wavePath = join(cwd, ".asw", "state", "active-wave.json");
+  if (!existsSync(wavePath)) return null;
+  try {
+    const st = statSync(wavePath);
+    if (nowMs - st.mtimeMs > ACTIVE_PLAN_WINDOW_MS) return null;
+    const parsed = JSON.parse(readFileSync(wavePath, "utf8"));
+    if (!parsed || typeof parsed !== "object") return null;
+    const waveStatus = String(parsed.status ?? "").trim().toLowerCase();
+    if (waveStatus !== "in_progress" && waveStatus !== "active") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function targetLabel(target) {
+  const raw = target?.target_id ?? target?.id ?? target?.subagent_id ?? target?.target ?? target?.name ?? "subagent";
+  return String(raw).trim() || "subagent";
+}
+
+function targetState(target) {
+  return String(target?.state ?? target?.status ?? "").trim();
+}
+
+function inspectActiveWaveLease(cwd, nowMs) {
+  const wave = readFreshActiveWave(cwd, nowMs);
+  if (!wave) return null;
+  const waveId = String(wave.wave_id ?? wave.id ?? "unknown").trim() || "unknown";
+  const phase = String(wave.phase ?? "unknown").trim() || "unknown";
+  const hasSubagents = Array.isArray(wave.subagent_ids) && wave.subagent_ids.length > 0;
+  let subStateSig = "none";
+  let reason = `Watchdog Active-Wave Gate: Wave '${waveId}' (phase '${phase}') is still in_progress. Complete the wave, hand off the result, or mark it completed/waiting_on_user.`;
+
+  if (hasSubagents) {
+    const targets = runWatchdogCheck(cwd);
+    if (!targets) return null;
+    if (targets.some((t) => targetState(t) === "ACTIVE_WORKING")) return null;
+    subStateSig = targets.map((t) => `${targetLabel(t)}=${targetState(t)}`).join(",") || "none";
+    const actionable = targets.find((t) => {
+      const st = targetState(t);
+      return st === "COMPLETED_SILENT_HANDOFF" || st === "STALLED_NO_PROGRESS";
+    });
+    if (actionable) {
+      const excerpt = redactSecrets(String(actionable.tail_excerpt ?? "")).replace(/\s+/g, " ").trim().slice(0, 200);
+      reason = `Watchdog Active-Wave Gate: Wave '${waveId}' (phase '${phase}') target '${targetLabel(actionable)}' is ${targetState(actionable)}. Tail excerpt: "${excerpt}". Recover, hand off the result, or mark it completed/waiting_on_user.`;
+    }
+  }
+
+  const sig = `wave:${waveId}:${phase}:${subStateSig}`;
+  return claimWatchdogStopGuard(cwd, sig, nowMs, 2) ? { reason } : null;
+}
+
+function inspectWatchdogStopContinuation(cwd, payload) {
+  if (!isWatchdogEnabled()) return null;
+  const lastText = readLastPlannerResponseText(payload?.transcriptPath);
+  if (isUserWaitingText(lastText)) return null;
+
+  const nowMs = Date.now();
+  const waveRecovery = inspectActiveWaveLease(cwd, nowMs);
+  if (waveRecovery) return waveRecovery;
+
+  const isIdleStop = payload?.fullyIdle === true || payload?.terminationReason === "NO_TOOL_CALL";
+  if (!isIdleStop || !isPrematurePromiseText(lastText)) return null;
+  if (!claimWatchdogStopGuard(cwd, `promise:${sliceHash(lastText)}`, nowMs, 2)) return null;
+  return {
+    reason:
+      "Watchdog Premature-Stop Recovery: Last response ended with an interim action promise while fully idle without invoking the next tool. Execute the promised next step or deliver the final verified result now.",
+  };
+}
+
 const payload = readPayload();
 const cwd = resolveWorkspaceCwd(payload);
 
@@ -499,7 +696,15 @@ if (
         reason: `Mandatory Per-Model Token Telemetry Gate: Plan '.asw/plans/${missingTelemetry.planName}' completed without printing per-model token usage. Run 'python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .' and render the Markdown per-model token usage table directly in your final response.`,
       }));
     } else {
-      process.stdout.write(JSON.stringify({ decision: "" }));
+      const watchdogContinuation = inspectWatchdogStopContinuation(cwd, payload);
+      if (watchdogContinuation) {
+        process.stdout.write(JSON.stringify({
+          decision: "continue",
+          reason: watchdogContinuation.reason,
+        }));
+      } else {
+        process.stdout.write(JSON.stringify({ decision: "" }));
+      }
     }
   }
 }

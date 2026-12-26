@@ -1184,6 +1184,7 @@ def _install_global_runtime_scripts(repo_root: Path, gemini_dir: Path) -> dict[s
         ("rsi_research_scout_installed", "rsi_research_scout.py"),
         ("sync_harness_experience_installed", "sync_harness_experience.py"),
         ("validate_agent_setup_installed", "validate_agent_setup.py"),
+        ("watchdog_check_installed", "watchdog_check.py"),
         ("swarm_selftest_installed", "swarm_selftest.py"),
     )
     for summary_key, filename in script_specs:

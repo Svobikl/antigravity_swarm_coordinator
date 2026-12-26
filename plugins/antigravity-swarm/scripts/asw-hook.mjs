@@ -530,30 +530,28 @@ Convert the request into a decision-complete plan following the routed effort pr
 
 const GOAL_DIRECTIVE = `ASW GOAL MODE ENABLED! (Adaptive Effort Routing | Default: C3_FRONTIER)
 
-- Preserve objective across turns with Zero Heuristic Substitution and \`User Intent & Anti-Shortcut Contract\`.
-- Delegate web/doc lookups to \`asw-librarian\` (Helium Low, \`Model="flash"\`); use Gemini 4 Carbon (High) only for \`C3_FRONTIER\` planning.
+- Preserve goal with Zero Heuristic Substitution and \`User Intent & Anti-Shortcut Contract\`.
+- Delegate web/doc lookups to \`asw-librarian\` (Helium Low, \`Model="flash"\`); Carbon High only for \`C3_FRONTIER\`.
 - Route reviews/orchestration to Gemini 4 Neon (High) (\`Model="pro"\`); Claude Opus 5.5 for \`C3_FRONTIER\` opposition.
 - Dispatch Gemini 4 Helium (High) (\`Model="flash"\`) for leaf coding, TDD, and routine tasks.
-- Define success criteria and Forbidden Shortcuts before coding.
-- Verify L1 build, L2 happy/negative/parity tests, and L3 real-surface execution.
-- Track blockers, retries, cleanup receipts, Prompt-to-Code Traceability Matrix, and completion audits.
-- Mark complete only at 100% \`- [x]\` with current runtime evidence.
-- At completion, run \`python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .\` & render Markdown token table.`;
+- Define success criteria and Forbidden Shortcuts; verify L1 build, L2 happy/negative/parity, L3 real surface.
+- Track blockers, retries, cleanup receipts, Traceability Matrix, and completion audits.
+- Watchdog Dead-Man's-Switch: when dispatching \`invoke_subagent\` and waiting, arm one \`schedule(DurationSeconds=180, TimerCondition="any", Prompt="[watchdog] Run watchdog_check.py --check --json and recover.")\` (0 tokens on timely reply; never nudge \`ACTIVE_WORKING\`).
+- Mark done only at 100% \`- [x]\` with current evidence; run \`python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .\`.`;
 
 const START_WORK_DIRECTIVE = `ASW START-WORK MODE ENABLED! (QA: Gemini 4 Neon High -> Workers: Gemini 4 Helium High)
 
-Execute an ASW plan to 100% \`- [x]\` completion.
-- Select the named plan, or the single active plan under \`.asw/plans\`.
-- Re-read the plan before each step; execute the first unchecked \`- [ ]\` task.
-- Obey \`User Intent & Anti-Shortcut Contract\` and Zero Heuristic Substitution: never substitute heuristics, catch-alls, or synthetic data.
-- Reuse Ladder (6 rungs): 1 reuse, 2 compose, 3 extend, 4 extract, 5 temporary \`# shortcut: <cap>, <trigger>\`, 6 rewrite.
-- Default \`git\`, \`pytest\`, and inspection commands to \`rtk\` (rtk-token-killer), skipping \`rtk tree\` on Windows.
-- Leaf subagents (asw-implementer, asw-explorer, asw-reviewer) emit external receipts <= 250 tokens; internal \`<thought>\` stays unconstrained.
+Execute ASW plan to 100% \`- [x]\`.
+- Select named plan or single active \`.asw/plans\` plan; re-read before each \`- [ ]\` task.
+- Obey \`User Intent & Anti-Shortcut Contract\` and Zero Heuristic Substitution (no synthetic/catch-all substitutes).
+- Reuse Ladder: 1 reuse, 2 compose, 3 extend, 4 extract, 5 \`# shortcut: <cap>, <trigger>\`, 6 rewrite.
+- Default \`git\`, \`pytest\`, inspection to \`rtk\` (rtk-token-killer), skip \`rtk tree\` on Windows.
+- Leaf subagents (asw-implementer, asw-explorer, asw-reviewer) emit receipts <= 250 tokens; internal \`<thought>\` unconstrained.
 - Dispatch Gemini 4 Helium (High) (Model="flash") for coding/TDD, Gemini 4 Neon (High) (Model="pro") for debugging/QA, Claude Opus 5.5 for opposition review.
-- Capture L1 build, L2 RED-to-GREEN happy/negative/parity tests, L3 real-surface proof, and cleanup before checking \`- [x]\`.
+- Capture L1 build, L2 RED-to-GREEN happy/negative/parity, L3 real-surface proof, cleanup before \`- [x]\`.
 - Store state in \`.asw/start-work/\`; never stop with open \`- [ ]\` unless blocked.
-- At 100% \`- [x]\`, print \`ORCHESTRATION COMPLETE\` with plan, Traceability Matrix, L1-L3 commands, artifacts, and cleanup.
-- At completion, run \`python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .\` & render Markdown token table.`;
+- Watchdog Dead-Man's-Switch: when dispatching \`invoke_subagent\` and waiting, arm one \`schedule(DurationSeconds=180, TimerCondition="any", Prompt="[watchdog] Run watchdog_check.py --check --json and recover.")\` (0 tokens on timely reply; never nudge \`ACTIVE_WORKING\`).
+- At 100% \`- [x]\`, print \`ORCHESTRATION COMPLETE\` (plan, Traceability, L1-L3, artifacts, cleanup) and run \`python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .\`.`;
 
 const CLEANUP_DIRECTIVE = `ASW CLEANUP MODE ENABLED! (Gemini 4 Helium High)
 
@@ -565,27 +563,27 @@ Remove AI clutter while preserving exact behavior.
 
 const LOOP_DIRECTIVE = `ASW LOOP MODE ENABLED! (Adaptive: C0_NANO..C3_FRONTIER | XHIGH: Carbon + Opus 5.5)
 
-Ship end-to-end through Antigravity surfaces per routed effort profile.
-- Draft \`User Intent & Anti-Shortcut Contract\` per routed profile; reserve Gemini 4 Carbon (High) for \`C3_FRONTIER\` or \`asw-xhigh\`.
-- Delegate external web/doc lookups to \`asw-librarian\` (Helium Low, \`Model="flash"\`).
-- Enforce Zero Heuristic Substitution & Golden Reference End-to-End Decision Parity: never substitute heuristic logits, catch-alls, or gate bypasses.
-- Reuse Ladder (6 rungs): 1 reuse, 2 compose, 3 extend, 4 extract, 5 temporary \`# shortcut: <cap>, <trigger>\`, 6 rewrite.
-- Verify reference-vs-target parity across normal, boundary-veto, and termination lifecycles.
-- Enforce Mandatory Rendered DOM & Shadow-Root Zero-Error-Card Gate: reject error overlays or broken custom-element renders.
-- Enforce Hardware Fidelity (halt in BLOCKED_ON_HARDWARE_AUTH if unauthorized/offline), Feature-Flag Negative Isolation, and 3-Strike Circuit Breaker (no binary third-party patching).
-- Enforce Multi-Tenant Idempotency (\`{principal_id}:{operation_key}\`, persist PENDING first), Production-Volume Distribution, \`--scan-public-repo\` / \`--forbid-terms\`, Baseline Regression, and \`--assert-asset-version\`.
-- Write failing RED tests (happy, parity, negative/edge; never tautological \`is not None\`) before coding.
-- Default \`git\`, \`pytest\`, \`read -l aggressive\`, \`find\`, \`json\` to \`rtk\` (rtk-token-killer), skipping \`rtk tree\` on Windows (win32).
-- Leaf subagents (asw-implementer, asw-explorer, asw-reviewer) emit external receipts <= 250 tokens; internal \`<thought>\` stays unconstrained.
+Ship end-to-end per routed effort profile.
+- Draft \`User Intent & Anti-Shortcut Contract\`; reserve Gemini 4 Carbon (High) for \`C3_FRONTIER\` or \`asw-xhigh\`.
+- Delegate web/doc lookups to \`asw-librarian\` (Helium Low, \`Model="flash"\`).
+- Enforce Zero Heuristic Substitution & Golden Reference End-to-End Decision Parity (no heuristic logits or gate bypasses).
+- Reuse Ladder: 1 reuse, 2 compose, 3 extend, 4 extract, 5 \`# shortcut: <cap>, <trigger>\`, 6 rewrite.
+- Verify parity across normal, boundary-veto, and termination lifecycles.
+- Enforce Mandatory Rendered DOM & Shadow-Root Zero-Error-Card Gate (reject error overlays/broken renders).
+- Enforce Hardware Fidelity (\`BLOCKED_ON_HARDWARE_AUTH\`), Feature-Flag Negative Isolation, 3-Strike Circuit Breaker (no binary third-party patching).
+- Enforce Multi-Tenant Idempotency (\`{principal_id}:{operation_key}\`), Production-Volume Distribution, \`--scan-public-repo\`/\`--forbid-terms\`, Baseline Regression, \`--assert-asset-version\`.
+- Write failing RED tests (happy, parity, negative/edge; no \`is not None\` tautologies) first.
+- Default \`git\`, \`pytest\`, \`read -l aggressive\`, \`find\`, \`json\` to \`rtk\` (rtk-token-killer), skip \`rtk tree\` on Windows.
+- Leaf subagents (asw-implementer, asw-explorer, asw-reviewer) emit receipts <= 250 tokens; \`<thought>\` unconstrained.
 - Implement minimal GREEN code on Gemini 4 Helium (High) (Model="flash").
-- Verify Layer 3 real surface via CLI, tmux, HTTP, browser, or GUI; capture artifacts, cleanup, and Traceability Matrix.
+- Verify Layer 3 real surface (CLI/tmux/HTTP/browser/GUI); capture artifacts, cleanup, Traceability Matrix.
 - Run \`python .antigravity/scripts/invoke_opus_reviewer.py --mode diff-review --files "<changed_files>" --plan ".asw/plans/<slug>.md"\`; avoid PowerShell \`>\`/\`>>\` or unconfirmed \`Remove-Item\`.
-- On Opus 5.5 credit exhaustion, fallback to \`invoke_opus_reviewer.py\` + Gemini 4 Neon (High).
-- On quota exhaustion, run omniroute_guard.py for consent on loopback 127.0.0.1:20128/v1; never auto-switch or enable mitm.
-- MANDATORY SUBAGENT & MODEL-TIER ESCALATION GATE: on \`C2_STANDARD\`, \`C3_FRONTIER\`, or \`asw-xhigh\`, never run all phases inline; call \`invoke_subagent\`:
-  1. Call \`invoke_subagent(TypeName="asw-planner", Role="ASW Architect & Planner", Model="pro", ...)\` for \`.asw/plans/<slug>.md\` on \`C2_STANDARD\`/\`C3_FRONTIER\`.
+- On Opus 5.5 exhaustion, fallback to \`invoke_opus_reviewer.py\` + Gemini 4 Neon (High); on quota exhaustion, \`omniroute_guard.py\` (127.0.0.1:20128/v1; no mitm/auto-switch).
+- MANDATORY SUBAGENT & MODEL-TIER ESCALATION GATE: on \`C2_STANDARD\`/\`C3_FRONTIER\`/\`asw-xhigh\`, call \`invoke_subagent\`:
+  1. \`invoke_subagent(TypeName="asw-planner", Role="ASW Architect & Planner", Model="pro", ...)\` for \`.asw/plans/<slug>.md\`.
   2. Call \`invoke_subagent(TypeName="asw-implementer", Role="ASW Leaf Implementer", Model="flash", ...)\` for context-free RED-to-GREEN coding from \`{plan_file}\` and \`## Code Map\`.
-  3. Call \`invoke_subagent(TypeName="asw-reviewer", Role="ASW 5-Lens Reviewer", Model="pro", ...)\` (or \`asw-reviewer-lite\` on \`C1_LIGHT\`) with \`invoke_opus_reviewer.py --mode diff-review\`.
+  3. \`invoke_subagent(TypeName="asw-reviewer", Role="ASW 5-Lens Reviewer", Model="pro", ...)\` (\`asw-reviewer-lite\` on \`C1_LIGHT\`) with \`invoke_opus_reviewer.py --mode diff-review\`.
+- Watchdog Dead-Man's-Switch: when dispatching \`invoke_subagent\` and waiting, arm one \`schedule(DurationSeconds=180, TimerCondition="any", Prompt="[watchdog] Run watchdog_check.py --check --json and recover.")\` (0 tokens on timely reply; never nudge \`ACTIVE_WORKING\`).
 - At completion, run \`python .antigravity/scripts/token_economizer.py --model-usage-report --scope both --repo .\` & render Markdown token table.`;
 
 const REVIEW_DIRECTIVE = `ASW REVIEW MODE ENABLED! (Gemini 4 Neon High + Claude Opus 5.5 + 5-Lens)

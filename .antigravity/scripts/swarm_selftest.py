@@ -34,6 +34,7 @@ CORE_RUNTIME_SCRIPTS: tuple[str, ...] = (
     "sync_harness_experience.py",
     "validate_agent_setup.py",
     "ast_metrics_bridge.py",
+    "watchdog_check.py",
     "swarm_selftest.py",
 )
 
@@ -287,7 +288,7 @@ class SwarmSelfTest(unittest.TestCase):
 
         node_bin = shutil.which("node")
         if node_bin:
-            for script_name in ("asw-hook.mjs", "asw-statusline.mjs"):
+            for script_name in ("asw-hook.mjs", "asw-stop-check.mjs", "asw-statusline.mjs"):
                 script_path = plugin_dir / "scripts" / script_name
                 res = subprocess.run(
                     [node_bin, "--check", str(script_path)],
@@ -296,6 +297,21 @@ class SwarmSelfTest(unittest.TestCase):
                     timeout=10,
                 )
                 self.assertEqual(res.returncode, 0, f"node --check failed for {script_path}: {res.stderr}")
+
+    def test_watchdog_liveness_and_lease_contract(self) -> None:
+        wd = self._import_script("watchdog_check.py")
+        self.assertTrue(wd.detect_user_waiting_text("Would you like me to commit and push?"))
+        self.assertFalse(wd.detect_premature_promise_text("Would you like me to commit and push?"))
+        self.assertTrue(wd.detect_premature_promise_text("Nyní spustím testy a ověřím opravu."))
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            lease = wd.start_wave_lease(repo, wave_id="w-selftest", phase="implementing")
+            self.assertIn(lease["status"], ("active", "in_progress"))
+            loaded = wd.read_wave_lease(repo)
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded["wave_id"], "w-selftest")
+            done = wd.complete_wave_lease(repo, status="completed")
+            self.assertEqual(done["status"], "completed")
 
 
 def _format_failure_summary(test: unittest.TestCase, trace: str) -> str:
